@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeSynced, defId } from '../js/synced.js';
 import { sanitize, filterSort } from '../js/logic.js';
-import { cleanListFilter, isEmptyFilter, listDiff, publicOver, cleanListDef, cleanReply, cleanFriend, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, SKEW, replyItem, replyMode, shelfScores, returnHash, cleanPrefs, isUid, replyPatch, replyWrite, recsMissing, publishOpen, recsFor, needsKeep, addList, seenAtOf, canWrite, sendList, scoreLines, cleanReplyMem, openNotice, ownView } from '../js/social.js';
+import { cleanListFilter, isEmptyFilter, listDiff, publicOver, cleanListDef, cleanReply, cleanFriend, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, SKEW, replyItem, replyMode, shelfScores, returnHash, cleanPrefs, isUid, replyPatch, replyWrite, recsMissing, publishOpen, recsFor, needsKeep, addList, seenAtOf, canWrite, sendList, scoreLines, cleanReplyMem, openNotice, ownView, defaultName, nameStep } from '../js/social.js';
 
 test('synced: свіжіше перемагає, видалене лишається міткою', () => {
   const s = makeSynced('t1', r => (typeof r?.id === 'string' ? r : null));
@@ -910,4 +910,29 @@ test('«не раджу»: запис із anti рахується публік�
   const { antiHash, publicOver } = await import('../js/social.js');
   assert.equal(publicOver([{ anti: true }, { rec: true }, {}], []), 0);
   assert.equal(antiHash('abc'), '#u=abc&c=anti');
+});
+
+test('defaultName: частина пошти до «@»', () => {
+  assert.equal(defaultName('kostia.k@gmail.com'), 'kostia.k');
+  assert.equal(defaultName(' a b@x'), 'a b');
+  assert.equal(defaultName('@x.com'), '');
+  assert.equal(defaultName(''), '');
+  assert.equal(defaultName(null), '');
+  assert.equal(defaultName('x'.repeat(100) + '@y.z').length, 80);
+});
+test('cleanPrefs: запис profile несе лише ім’я', () => {
+  assert.deepEqual(cleanPrefs({ id: 'profile', name: '  Костя  ', updated: 5, junk: 1 }), { id: 'profile', name: 'Костя', updated: 5 });
+  assert.deepEqual(cleanPrefs({ id: 'profile', name: 7 }), { id: 'profile', name: '', updated: 0 });
+  assert.equal(cleanPrefs({ id: 'profile', name: 'x'.repeat(100) }).name.length, 80);
+});
+test('nameStep: що робити з ім’ям після входу', () => {
+  const base = { signedIn: true, prefsSynced: true, profileName: '', localName: '', email: 'dana@x.y', fresh: false };
+  assert.deepEqual(nameStep({ ...base, signedIn: false }), { do: 'none', name: '' });
+  assert.deepEqual(nameStep({ ...base, prefsSynced: false }), { do: 'none', name: '' });
+  assert.deepEqual(nameStep({ ...base, profileName: 'Дана', localName: 'Стара' }), { do: 'adopt', name: 'Дана' });
+  assert.deepEqual(nameStep({ ...base, profileName: 'Дана', localName: 'Дана' }), { do: 'none', name: 'Дана' });
+  assert.deepEqual(nameStep({ ...base, localName: 'Дана' }), { do: 'push', name: 'Дана' });
+  assert.deepEqual(nameStep({ ...base, fresh: true }), { do: 'ask', name: 'dana' });
+  assert.deepEqual(nameStep(base), { do: 'fill', name: 'dana' });
+  assert.deepEqual(nameStep({ ...base, email: '' }), { do: 'fill', name: 'user' });
 });

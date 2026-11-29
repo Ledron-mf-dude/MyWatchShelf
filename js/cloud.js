@@ -39,7 +39,7 @@ export const cloud = {
   onChange(fn) { subs.add(fn); },
   // Чи хмара вже віддала свій стан сховища ('friends' | 'listdefs' | 'prefs'); без входу — false.
   synced: name => !!cloud.user && syncedNow.has(name),
-  init, signIn, signOut, loadPublic, publishNow,
+  init, signIn, signOut, loadPublic, publishNow, setName,
   sendReply, loadReply, loadReplies, watchReplies, deleteReply,
 };
 
@@ -260,13 +260,22 @@ async function signOut() {
   await c.au.signOut(c.auth);
 }
 
+// Ім'я людини: на пристрої (працює й без мережі) і в акаунті (prefs.profile), щойно
+// налаштування приїхали з хмари; доти його донесе nameStep ('push') після синхронізації.
+function setName(name) {
+  const v = String(name || '').trim().slice(0, 80);
+  store.setSetting('name', v);
+  if (cloud.synced('prefs') && (prefs.get('profile')?.name || '') !== v) prefs.save('profile', { name: v });
+  publishNow().catch(() => {});
+}
+
 function recsPayload() {
   // у публічний документ ідуть рекомендації, «не раджу» й усе, що в добірках
   const items = store.list().filter(e => e.rec || e.anti || e.lists?.length)
     .sort((a, b) => (b.score || 0) - (a.score || 0) || a.title.localeCompare(b.title, getLang()))
     .map(recItem);
-  // Підпис — лише той, що людина вписала сама; ім'я з Google-акаунта
-  // без її волі в публічний документ не потрапляє.
+  // Ім'я людина вказує під час входу (типово — частина пошти до «@») і може змінити
+  // в меню; повне ім'я з Google-акаунта в публічний документ не потрапляє.
   const payload = { name: store.settings.name || '', items };
   // Оцінки друзям відкриті лише за згодою власника (prefs.social.open).
   // До першого знімка налаштувань із хмари публікуємо закритим: локальний перемикач

@@ -6,7 +6,7 @@ import { store } from './store.js';
 import { listdefs, defId } from './synced.js';
 import { listDiff } from './social.js';
 import { cloud } from './cloud.js';
-import { app, icon, ph, toast, confirmBox } from './ui.js';
+import { app, icon, ph, toast, confirmBox, promptBox } from './ui.js';
 import { sharePool, shareLink, openShare, filterText, condDef, ANTI_LIST } from './panel.js';
 
 // name: '' — загальні рекомендації, ANTI_LIST — автоматичний «не раджу» (обидва без
@@ -51,6 +51,12 @@ export function renderShare() {
 
 export const shareActions = {
   'sh-copy': async v => {
+    // Без входу імені взяти нізвідки, а список без імені гостю нічого не каже: питаємо перед першим посиланням.
+    if (!cloud.user && !store.settings.name) {
+      const name = await promptBox({ title: t('name.ask.title'), text: t('name.text'), placeholder: t('name.ph') });
+      if (!name) return;
+      cloud.setName(name);
+    }
     const sl = await shareLink(v);
     if (!sl) return toast(t('share.none'), { ms: 4200 });
     try { await navigator.clipboard.writeText(sl.link); toast(t(sl.live ? 'toast.copied' : 'sh.copied.snap'), { ms: sl.live ? 2800 : 4500 }); }

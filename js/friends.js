@@ -4,7 +4,7 @@
 // він не може імпортувати їх у відповідь (цикл). Розмітку віддаємо шматками
 // (replyParts), а views.js міняє на сторінці лише ті шматки, що змінились.
 import { esc, fmtScore, kindLabel, KIND_IDS } from './logic.js';
-import { outboxPut, outboxDrop, outboxRelease, outboxMerge, outboxPatch, outboxDone, outboxSettle, givenScores, replyItem, replyMode, replyPatch, sendList, scoreLines, openNotice, ownView, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, seenAtOf, canWrite, recsMissing, recsFor, needsKeep, addList, hasKept, wantsRecs, friendLink, cutNote, replyStats, FRIENDS_MAX } from './social.js';
+import { outboxPut, outboxDrop, outboxRelease, outboxMerge, outboxPatch, outboxDone, outboxSettle, givenScores, replyItem, replyMode, replyPatch, sendList, scoreLines, openNotice, ownView, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, seenAtOf, canWrite, recsMissing, recsFor, needsKeep, addList, hasKept, wantsRecs, friendLink, cutNote, replyStats, defaultName, FRIENDS_MAX } from './social.js';
 import { t, tn } from './i18n.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
@@ -221,10 +221,9 @@ export function refreshReplies() {
 async function sign(st, ids) {
   ids.forEach(id => st.state.set(id, 'unsigned'));
   redraw();
-  const v = await promptBox({ title: t('reply.name.title'), text: t('reply.name.text', { owner: cap(ownerName(cur)) }), placeholder: t('name.ph') });
+  const v = await promptBox({ title: t('reply.name.title'), text: t('reply.name.text', { owner: cap(ownerName(cur)) }), value: defaultName(cloud.user?.email), placeholder: t('name.ph') });
   if (!v) return false;
-  store.setSetting('name', v.slice(0, 80));
-  cloud.publishNow().catch(() => {});
+  cloud.setName(v);
   return true;
 }
 // Надсилання вже внесених у st.mine змін: спершу підпис, на відкритому списку —

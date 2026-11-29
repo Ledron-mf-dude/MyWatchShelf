@@ -242,11 +242,25 @@ export const ownView = ({ uid, meUid, me, items, shelfIds }) => {
 export function cleanPrefs(r, now = Date.now()) {
   const updated = Number.isFinite(r?.updated) ? r.updated : 0;
   if (r?.id === 'seen') return { id: 'seen', seenAt: stamp(r.seenAt, now), updated };
+  // 'profile' — ім'я людини: частина акаунта, а не пристрою.
+  if (r?.id === 'profile') return { id: 'profile', name: str(r.name, 200).trim().slice(0, 80), updated };
   if (r?.id !== 'social') return null;
   // Раніше seenAt жив тут же: уже збережене значення лишаємо, щоб seenAtOf міг
   // його прочитати; нового сюди ніхто не пише.
   const old = stamp(r.seenAt, now);
   return { id: 'social', open: !!r.open, ...(old ? { seenAt: old } : {}), updated };
+}
+// Типове ім'я — частина пошти до «@»: без імені не лишається ніхто, хто ввійшов.
+export const defaultName = email => str(email, 400).split('@')[0].trim().slice(0, 80);
+// Що робити з ім'ям після входу, коли налаштування вже приїхали з хмари:
+// 'adopt' — взяти ім'я з акаунта на цей пристрій; 'push' — ім'я з пристрою записати
+// в акаунт; 'ask' — щойно ввійшли, імені немає ніде: питаємо, підставивши типове;
+// 'fill' — давній користувач без імені: тихо ставимо типове й кажемо про це.
+export function nameStep({ signedIn, prefsSynced, profileName, localName, email, fresh }) {
+  if (!signedIn || !prefsSynced) return { do: 'none', name: '' };
+  if (profileName) return { do: profileName === localName ? 'none' : 'adopt', name: profileName };
+  if (localName) return { do: 'push', name: localName };
+  return { do: fresh ? 'ask' : 'fill', name: defaultName(email) || 'user' };
 }
 // Позначка «бачив»: власний запис, а поки його немає — стара з 'social'.
 export const seenAtOf = (seen, social) => (seen ? seen.seenAt : social?.seenAt) || 0;

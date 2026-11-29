@@ -13,7 +13,8 @@ import {
 import { renderCalendar, pickActions, wrapActions } from './extras.js';
 import { replyActions, friendActions, loadReplyState, leaveReplies, refreshReplies, flushReplies, resendReplies, replayOutbox, takeScore, keepOffer, ownPreview, social, renderFriends } from './friends.js';
 import { renderShare, shareActions } from './shared.js';
-import { goneStep } from './social.js';
+import { goneStep, nameStep, defaultName } from './social.js';
+import { prefs } from './synced.js';
 
 const S = store.settings;
 const NAV = [['home', 'home'], ['library', 'library'], ['calendar', 'calendar'], ['friends', 'user'], ['share', 'share'], ['discover', 'compass'], ['stats', 'chart']];
@@ -257,10 +258,15 @@ on({
     applyLang(); setTitle(); drawChrome(); draw(); toggleMenu(true);
     return 'keep';
   },
-  // Імʼя з Google-акаунта не підставляємо: погодившись не глянувши, людина опублікувала б його.
+  // З входом ім'я обов'язкове: порожнє не зберігаємо. Поки налаштування не приїхали з
+  // хмари, не міняємо: ім'я з акаунта потім затерло б щойно вписане.
   name: async () => {
-    const v = await promptBox({ title: t('menu.name'), text: t('name.text'), value: S.name || '', placeholder: t('name.ph') });
-    if (v !== null) { store.setSetting('name', v.slice(0, 80)); cloud.publishNow().catch(() => {}); toast(t('toast.name.saved')); }
+    if (cloud.user && !cloud.synced('prefs')) return void toast(t('toast.syncing'));
+    const v = await promptBox({ title: t('menu.name'), text: t('name.text'), value: S.name || defaultName(cloud.user?.email), placeholder: t('name.ph') });
+    if (v === null) return;
+    if (!v && cloud.user) return void toast(t('name.required'), { ms: 4200 });
+    cloud.setName(v);
+    toast(t('toast.name.saved'));
     // оцінки, що чекали підпису: на відкритому списку й у черзі решти авторів
     if (v) { if (view.route === 'recs') resendReplies(); replayOutbox(); }
   },
@@ -393,9 +399,35 @@ store.onChange(() => {
   }
   refresh();
 });
+// Ім'я після входу (nameStep): з акаунта — на пристрій, з пристрою — в акаунт; немає
+// ніде — питаємо один раз за вхід (типове вже вписане) або тихо ставимо типове тому,
+// хто ввійшов давно. Закрите вікно означає згоду з типовим: без імені не лишається ніхто.
+let naming = false, askedFor = '';
+async function syncName() {
+  const u = cloud.user;
+  if (!u || naming) return;
+  const step = nameStep({ signedIn: true, prefsSynced: cloud.synced('prefs'), profileName: prefs.get('profile')?.name || '',
+    localName: S.name || '', email: u.email, fresh: !!cloud.justSignedIn && askedFor !== u.uid });
+  if (step.do === 'none') return;
+  if (step.do === 'adopt') { store.setSetting('name', step.name); cloud.publishNow().catch(() => {}); return; }
+  let name = step.name;
+  if (step.do === 'ask') {
+    naming = true; askedFor = u.uid;
+    try { name = (await promptBox({ title: t('name.ask.title'), text: t('name.ask.text'), value: name, placeholder: t('name.ph') }))?.slice(0, 80) || name; }
+    finally { naming = false; }
+    if (cloud.user?.uid !== u.uid || !cloud.synced('prefs') || prefs.get('profile')?.name) return syncName();   // поки питали, усе могло змінитись
+  }
+  cloud.setName(name);
+  if (step.do === 'fill') toast(t('name.filled', { name }), { ms: 8000, label: t('name.change'), action: () => actions.name() });
+  // оцінки, що чекали імені: на відкритому списку й у черзі решти авторів
+  if (view.route === 'recs') resendReplies();
+  replayOutbox();
+}
+prefs.onChange(syncName);
 let greeted = false;
 cloud.onChange(() => {
   drawChrome();
+  syncName();
   if (view.route === 'home' && !ui.overlay) draw();
   // увійшли чи вийшли на чужому списку — оцінки завантажуємо наново, а шкала
   // з'являється одразу, щойно відомо, хто це

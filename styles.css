@@ -590,6 +590,30 @@ button.more .ic{width:16px; height:16px}
 .fnew::after{content:""; position:absolute; width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 2px var(--bg)}
 .nav a.fnew::after{top:6px; right:6px}
 .fr-chips{padding-top:4px}
+.fr-tabs{flex:none}
+.pp-list{list-style:none; margin:0; padding:0; display:grid; gap:8px; max-width:720px}
+.pp-row{display:flex; align-items:center; gap:12px; min-height:60px; padding:10px 14px; border:1px solid var(--line); border-radius:var(--r); background:var(--surface); color:inherit}
+a.pp-row,.pp-back{text-decoration:none} a.pp-row:hover{border-color:var(--faint)} a.pp-row>.ic{width:16px; height:16px; color:var(--faint); flex:none}
+.pp-n{width:20px; color:var(--faint); font-weight:800; text-align:right; flex:none}
+.pp-row .avatar{flex:none}
+.pp-main{display:grid; gap:2px; flex:1; min-width:0} .pp-main b{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.pp-main small,.pp-row>small{color:var(--muted); font-size:13px}
+.pp-new{display:inline-block; width:8px; height:8px; margin-left:8px; border-radius:50%; background:var(--accent); vertical-align:middle}
+.pp-ic{display:flex; align-items:center; gap:10px; font-weight:700; min-width:0} .pp-ic .ic{width:16px; height:16px; flex:none; color:var(--muted)}
+.pp-h{margin:26px 0 10px; font-size:16px; font-weight:800} .pp-h small{color:var(--muted); font-weight:700; margin-left:4px}
+.pp-none{margin:6px 0 0}
+.pp-back{display:inline-flex; align-items:center; gap:4px; margin-top:22px; color:var(--muted); font-weight:700; font-size:14px} .pp-back .ic{width:16px; height:16px}
+.pp-back:hover{color:var(--text)}
+.pp-head{align-items:center; padding-top:12px}
+.pp-hidden{margin-top:26px; max-width:720px} .pp-hidden summary{cursor:pointer; color:var(--muted); font-weight:700; margin-bottom:10px}
+.pp-foot{margin:28px 0 8px}
+.fr-shared{list-style:none; margin:0; padding:0; display:grid; gap:6px; max-width:720px}
+.fr-sh{display:flex; align-items:center; gap:12px; padding:8px 12px; border:1px solid var(--line); border-radius:var(--r); background:var(--surface); cursor:pointer}
+.fr-sh:hover{border-color:var(--faint)}
+.fr-sh-t{display:grid; gap:2px; flex:1; min-width:0} .fr-sh-t b{overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .fr-sh-t small{color:var(--muted); font-size:13px}
+.fr-sh-s{display:grid; gap:3px; justify-items:end; flex:none; font-size:13.5px; color:var(--muted)}
+.fr-sh-s>span{display:flex; align-items:center; gap:6px} .fr-sh-s b{color:var(--text); font-size:15px} .fr-sh-s b.me{color:var(--accent)}
+@media (max-width:560px){ .pp-row{flex-wrap:wrap} .fr-sh{flex-wrap:wrap} .fr-sh-s{justify-items:start; width:100%; padding-left:52px} }
 .fr-vis{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; margin:-6px 0 14px; color:var(--muted); font-size:14px}
 .fr-vis .ic{flex:none; width:16px; height:16px} .fr-vis.open{color:var(--amber)} .fr-vis span{min-width:0}
 /* гортається сторінка, а не таблиця: рядок заголовків липне одразу під шапкою сайта.

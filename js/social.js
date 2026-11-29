@@ -316,6 +316,11 @@ export function cleanFriend(r) {
     follow: !!r.follow, kept: snap || (typeof r.kept === 'boolean' ? r.kept : !!r.follow), added: num(r.added), updated: num(r.updated),
     lists: [...new Set((Array.isArray(r.lists) ? r.lists : []).map(v => str(v, 40)).filter(Boolean))].slice(0, LISTS_MAX),
   };
+  // friend — людину додано в друзі кнопкою. У записах, старших за це поле, другом
+  // вважаємо того, в кого щось запам'ятали; хто лише оцінив мій список — не друг.
+  out.friend = typeof r.friend === 'boolean' ? r.friend || snap : out.kept || out.lists.length > 0;
+  // hide — прибрано з підказок «Тебе додали» й «Оцінили твої списки»
+  if (r.hide === true && !out.friend) out.hide = true;
   if (snap) out.items = cleanRecs({ items: r.items }).items;
   return out;
 }
@@ -327,27 +332,11 @@ export const friendTomb = r => {
   const c = r?.kind === 'snap' ? null : cleanFriend({ id: r?.id, kept: r?.kept === true, lists: r?.lists });
   return c && (c.kept || c.lists.length) ? { kept: c.kept, lists: c.lists } : {};
 };
-// Назва щойно запам'ятаної добірки — в кінець; коли місця немає, випадає найстаріша.
-export const addList = (lists, name) => [...new Set([...(lists || []), ...(name ? [name] : [])])].slice(-LISTS_MAX);
-
-// Що з публічного документа друга справді радили мені: загальні рекомендації
-// (p !== 0) — лише коли я їх запам'ятав (kept; знімок і ще не збережений друг —
-// завжди), і тайтли з добірок, які я запам'ятав. Решта — добірки для інших.
-// «Не раджу» (a: 1) рекомендацією не буває, навіть у запам'ятаній добірці.
-export const recsFor = (friend, items) => {
-  const mine = friend?.lists || [], general = !friend || friend.kind === 'snap' || !!friend.kept;
-  return (items || []).filter(x => x.a !== 1 && ((general && x.p !== 0) || (x.l || []).some(n => mine.includes(n))));
-};
-// Чи є що показувати з рекомендацій живого друга й чи це ввімкнено. Людина, яка
-// лише оцінила мій список, свого посилання не давала: її рекомендацій не читаємо.
+// Чи є що відновлювати в схованої людини (мітка видалення береже kept і lists).
 export const hasKept = f => !!f && (!!f.kept || f.lists?.length > 0);
-export const wantsRecs = f => !!f && !f.deleted && f.kind === 'live' && !!f.follow && hasKept(f);
-
-// Чи показувати «Запам'ятати» на сторінці друга: його ще немає; на загальному
-// посиланні — коли загальних рекомендацій ще не запам'ятали (додався сам, бо
-// відповів); на добірці — коли саме цієї добірки ще не брали.
-export const needsKeep = (friend, listName) =>
-  !friend || (friend.kind === 'live' && (listName ? !friend.lists.includes(listName) : !friend.kept));
+// Чиї публічні списки читаємо: живого друга, доданого кнопкою. Людина, яка лише
+// оцінила мій список, другом не стає, і її списків ми не читаємо.
+export const wantsRecs = f => !!f && !f.deleted && f.kind === 'live' && !!f.friend;
 
 // Адреса живого списку: загальні рекомендації або добірка. Добірка несе і сталий
 // ключ (переживає перейменування), і назву: ключа може не бути в публічному
@@ -409,12 +398,15 @@ export function friendTable({ entries, friends, replies, recs, given = {} }) {
   const rows = new Map();
   for (const f of shown) {
     const reply = f.kind === 'live' ? own(replies, f.uid)?.items || {} : {};
-    const rec = new Map(f.kind === 'snap' || wantsRecs(f) ? recsFor(f, own(recs, f.id) ?? f.items ?? []).map(x => [x.id, x]) : []);
+    // З публічних списків друга в таблицю йде те, що він радить, і те, що є і в мене;
+    // решта (добірка на півтори сотні тайтлів) лежить на його сторінці. «Не раджу» тут немає.
+    const pub = f.kind === 'snap' ? f.items || [] : wantsRecs(f) ? own(recs, f.id) || [] : [];
+    const rec = new Map(pub.filter(x => x.a !== 1 && (x.p !== 0 || mine.has(x.id))).map(x => [x.id, x]));
     for (const id of new Set([...Object.keys(reply), ...rec.keys()])) {
       const a = reply[id], b = rec.get(id), e = mine.get(id), src = a || b, g = own(given, id) || 0;
       const row = rows.get(id) || { id, t: e?.title || src.t || id, k: e?.kind || src.k, y: e?.year || src.y || '', mine: e?.score || g, given: !e?.score && g > 0, have: !!e, only: !e, cells: new Map(), avg: 0, n: 0 };
       if (a) row.only = false;
-      row.cells.set(f.id, { s: a?.s || 0, n: a?.n || '', rec: !!b, rs: b?.s || 0, rn: b?.n || '' });
+      row.cells.set(f.id, { s: a?.s || 0, n: a?.n || '', rec: !!b && b.p !== 0, has: !!b, rs: b?.s || 0, rn: b?.n || '' });
       rows.set(id, row);
     }
   }
@@ -425,6 +417,55 @@ export function friendTable({ entries, friends, replies, recs, given = {} }) {
     r.avg = sc.length ? Math.round(sc.reduce((a, s) => a + s, 0) / sc.length * 10) / 10 : 0;
   }
   return { cols, hidden: all.length - shown.length, rows: [...rows.values()].sort((a, b) => a.only - b.only || b.avg - a.avg || a.t.localeCompare(b.t)) };
+}
+
+// ── друзі як люди ─────────────────────────────────────────────────
+// Запис «мене додали в друзі» з public/{я}/followers/{хто}: ім'я й час.
+export function cleanFollower(r, now = Date.now()) {
+  return r && typeof r === 'object' ? { name: str(r.name, 80).trim(), at: stamp(r.at, now) } : null;
+}
+// Публічні списки людини за її документом: «Радить», «Не радить» і добірки
+// (ключ — для посилання; добірка без ключа в cols знаходиться за назвою). Порожніх немає.
+export function friendLists(doc) {
+  const items = doc?.items || [], cols = doc?.cols || {};
+  const keyOf = name => Object.keys(cols).find(k => cols[k] === name) || '';
+  const names = [...new Set([...Object.values(cols), ...items.flatMap(x => x.l || [])])];
+  return [
+    { kind: 'rec', name: '', key: '', n: items.filter(x => x.p !== 0 && x.a !== 1).length },
+    { kind: 'anti', name: '', key: ANTI_KEY, n: items.filter(x => x.a === 1).length },
+    ...names.map(name => ({ kind: 'col', name, key: keyOf(name), n: items.filter(x => (x.l || []).includes(name)).length })),
+  ].filter(l => l.n > 0);
+}
+// Що людина думає про тайтл за її публічним записом: 'rec' | 'anti' | ''.
+export const markOfItem = x => (x?.a === 1 ? 'anti' : x && x.p !== 0 ? 'rec' : '');
+// Спільне: тайтли з моєї полиці, які є і в публічних списках друга, з обома оцінками.
+export function sharedTitles(entries, items) {
+  const pub = new Map((items || []).map(x => [x.id, x]));
+  return entries.filter(e => pub.has(e.id)).map(e => {
+    const x = pub.get(e.id);
+    return { id: e.id, t: e.title, k: e.kind, y: e.year || '', mine: e.score || 0, s: x.s || 0, st: x.st || '', mark: markOfItem(x), n: x.n || '' };
+  }).sort((a, b) => b.s - a.s || a.t.localeCompare(b.t));
+}
+// Екран «Люди»: друзі (додані кнопкою), ті, хто додав мене, і ті, хто оцінив мої
+// списки. Сховані й видалені в підказки не потрапляють; хто і додав, і оцінив —
+// лише серед тих, хто додав. friends — raw() сховища (з мітками видалення).
+export function peopleView({ friends, replies, followers, recs, cols, names, entries, seenAt = 0 }) {
+  const known = new Map(friends.map(f => [f.id, f])), byName = (a, b) => !a.name - !b.name || a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id);
+  const off = id => { const f = known.get(id); return !!f && (f.deleted || f.friend || f.hide); };
+  const list = liveFriends(friends).filter(f => f.friend).slice(0, FRIENDS_MAX).map(f => {
+    const items = f.kind === 'snap' ? f.items || [] : own(recs, f.id) || [], rep = f.kind === 'live' ? own(replies, f.uid) : null;
+    return {
+      id: f.id, snap: f.kind === 'snap', name: own(names, f.id) || rep?.name || f.name,
+      lists: f.kind === 'snap' ? +(items.length > 0) : friendLists({ items, cols: own(cols, f.id) }).length,
+      shared: sharedTitles(entries, items).length, fresh: (rep?.updated || 0) > seenAt,
+    };
+  }).sort(byName);
+  const added = Object.keys(followers).filter(id => !off(id)).map(id => ({ id, name: own(followers, id)?.name || own(replies, id)?.name || '' })).sort(byName);
+  const raters = Object.keys(replies).filter(id => !off(id) && !Object.hasOwn(followers, id))
+    .map(id => ({ id, name: own(replies, id)?.name || '', n: Object.keys(own(replies, id)?.items || {}).length })).filter(r => r.n > 0).sort(byName);
+  const hidden = friends.filter(f => (f.deleted && !/^s[0-9a-f]{8}$/.test(f.id)) || f.hide)
+    .map(f => ({ id: f.id, name: own(names, f.id) || own(replies, f.id)?.name || own(followers, f.id)?.name || f.name || '' })).sort(byName);
+  return { friends: list, followers: added, raters, hidden };
 }
 
 // Автори відповідей, яких у сховищі ще не було: мітка видалення теж «є»,

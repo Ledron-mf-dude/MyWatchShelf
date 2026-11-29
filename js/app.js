@@ -11,7 +11,7 @@ import {
   cardActions, buildActions, loadDemo, flushCard, palRetry, closeAsk,
 } from './panel.js';
 import { renderCalendar, pickActions, wrapActions } from './extras.js';
-import { replyActions, friendActions, loadReplyState, leaveReplies, refreshReplies, flushReplies, resendReplies, replayOutbox, takeScore, keepOffer, ownPreview, social, renderFriends } from './friends.js';
+import { replyActions, friendActions, loadReplyState, leaveReplies, refreshReplies, flushReplies, resendReplies, replayOutbox, takeScore, keepOffer, ownPreview, social, renderFriends, setFriendPage } from './friends.js';
 import { renderShare, shareActions } from './shared.js';
 import { goneStep, nameStep, defaultName } from './social.js';
 import { prefs } from './synced.js';
@@ -201,6 +201,7 @@ async function route() {
   const [r, sub] = raw.replace(/^\//, '').split('/');
   if (r === 'discover' && ['series', 'anime', 'movie'].includes(sub) && view.disc.type !== sub) Object.assign(view.disc, { type: sub, genre: '', from: '', to: '', min: '', sort: 'pop' });
   view.route = RENDER[r] && r !== 'recs' ? r : 'home';
+  setFriendPage(r === 'friends' ? decodeURIComponent(sub || '') : '');   // #/friends/<id> — сторінка друга
   view.recs = view.fail = null;
   leaveReplies();   // стан оцінювання чужого списку за межами його сторінки не живе
   setTitle(); drawChrome(); draw();
@@ -445,8 +446,7 @@ social.start(() => {
   paintDot();
   // На чужому списку даних друзів немає, а перемальовування стерло б коментар, який саме набирають.
   if (view.route === 'recs') return;
-  // «Керувати друзями» лежить поверх таблиці: вона має оновитись одразу, а не після закриття
-  if (!ui.overlay || (ui.overlay.type === 'friends' && view.route === 'friends')) return refresh();
+  if (!ui.overlay) return refresh();
   ui.dirty = true;
   // відкрита картка показує оцінки друзів — оновлюємо її, не вириваючи поле з-під пальців
   if (ui.overlay.type === 'card' && !(document.activeElement && layer.contains(document.activeElement) && document.activeElement.matches('input,textarea'))) { flushCard(); drawCard(); }

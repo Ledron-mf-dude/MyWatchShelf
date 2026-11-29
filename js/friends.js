@@ -3,14 +3,14 @@
 // свій стан аргументами (recs): views.js і app.js імпортують цей модуль, тож
 // він не може імпортувати їх у відповідь (цикл). Розмітку віддаємо шматками
 // (replyParts), а views.js міняє на сторінці лише ті шматки, що змінились.
-import { esc, fmtScore, kindLabel, KIND_IDS } from './logic.js';
-import { outboxPut, outboxDrop, outboxRelease, outboxMerge, outboxPatch, outboxDone, outboxSettle, givenScores, replyItem, replyMode, replyPatch, sendList, scoreLines, openNotice, ownView, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, seenAtOf, canWrite, recsMissing, recsFor, needsKeep, addList, hasKept, wantsRecs, friendLink, cutNote, replyStats, defaultName, FRIENDS_MAX } from './social.js';
+import { esc, fmtScore, kindLabel, statusLabel, KIND_IDS } from './logic.js';
+import { outboxPut, outboxDrop, outboxRelease, outboxMerge, outboxPatch, outboxDone, outboxSettle, givenScores, replyItem, replyMode, replyPatch, sendList, scoreLines, openNotice, ownView, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, seenAtOf, canWrite, recsMissing, hasKept, wantsRecs, cutNote, peopleView, friendLists, sharedTitles, listHash, antiHash, replyStats, defaultName, FRIENDS_MAX } from './social.js';
 import { t, tn } from './i18n.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cloud } from './cloud.js';
 import { setCardExtra } from './panel.js';
-import { $, app, layer, ui, icon, ph, remember, showOverlay, closeOverlay, toast, promptBox, confirmBox } from './ui.js';
+import { app, icon, ph, remember, closeOverlay, toast, promptBox, confirmBox } from './ui.js';
 
 const blank = () => ({ name: '', items: {} });
 // Стан — окремий об'єкт на пару «чий список | хто оцінює»: коли пара змінюється
@@ -384,24 +384,20 @@ document.addEventListener('click', ev => {
 // Мережа повернулась: дозавантажуємо й досилаємо лише на відкритій сторінці живого списку.
 addEventListener('online', () => { if (cur && location.hash.startsWith('#u=')) { reload(); resend(); } });
 
-// ── запам'ятати друга ─────────────────────────────────────────────
-// Живе посилання — за uid, знімок — за відбитком підпису й тайтлів. Видалений
-// друг (мітка видалення) для get() не існує, тож кнопка повертається, а save
-// його воскрешає. Кнопка є й для друга, що вже є, коли запам'ятовувати ще є що
-// (needsKeep): він додався сам або це його добірка, якої ми ще не брали. Коли
-// брати вже нічого, кнопка лишається на місці вимкненою — «Запам'ятано».
+// ── додати в друзі ────────────────────────────────────────────────
+// Живе посилання — за uid, знімок — за відбитком підпису й тайтлів. Друг — це
+// людина цілком: додавши її з будь-якого списку, бачимо всі її публічні списки.
+// Схована людина (мітка видалення) для get() не існує, тож кнопка повертається.
 const nameOf = recs => (recs.name || '').slice(0, 80);
 const friendId = recs => (recs.uid || snapId(nameOf(recs), recs.items));
-const listOf = recs => (recs.uid ? (recs.title || '').slice(0, 40) : '');   // назва добірки на живому посиланні
-// Список «не раджу» не запам'ятовуємо: у «Друзях» лише рекомендації, а так тихо
-// запам'ятались би загальні рекомендації, яких людина тут не бачила (у знімка — нічого).
-const mayKeep = recs => !!recs && !recs.anti && !isOwn(recs) && needsKeep(friends.get(friendId(recs)), listOf(recs));
+// Знімок списку «не раджу» другом не робимо: з нього нічого показати.
+const mayKeep = recs => !!recs && !(recs.anti && !recs.uid) && !isOwn(recs) && !friends.get(friendId(recs))?.friend;
 // Під кнопкою — що вона дає; без входу ще й що друг лишиться лише на цьому пристрої.
 export function keepButton(recs) {
-  if (!recs || recs.anti || isOwn(recs)) return '';
+  if (!recs || (recs.anti && !recs.uid) || isOwn(recs)) return '';
   const local = cloud.available && !cloud.user;
-  if (!mayKeep(recs)) return `<button class="btn lg" disabled>${icon('check')}${t('fr.kept.done')}</button>
-    <p class="keep-note">${t('fr.keep.done.hint', { link: `<a href="#/friends">${t('nav.friends')}</a>` })}${local ? ` ${t('fr.kept.local')}` : ''}</p>`;
+  if (!mayKeep(recs)) return `<a class="btn lg" href="#/friends/${esc(friendId(recs))}">${icon('check')}${t('fr.kept.done')}</a>
+    <p class="keep-note">${t('fr.keep.done.hint')}${local ? ` ${t('fr.kept.local')}` : ''}</p>`;
   return `<button class="btn lg" data-act="friend-keep">${icon('user')}${t('fr.keep')}</button>
     <p class="keep-note">${t('fr.keep.hint')}${local ? ` ${t('fr.keep.local')}` : ''}</p>`;
 }
@@ -414,16 +410,16 @@ export function keepOffer() {
   return { text: t('fr.keep.offer'), label: t('fr.keep'), action: () => friendActions['friend-keep']() };
 }
 
-// У кеші лишаємо рекомендації (і ключі добірок для посилань) лише тих, за ким досі
-// стежимо: видалений чи відписаний друг не засмічує кеш.
+// У кеші лежать публічні списки друзів (тайтли, ключі добірок, ім'я): видалений чи
+// не доданий у друзі кеш не засмічує.
 const followed = id => wantsRecs(friends.get(id));
 const prunedCache = () => {
   const c = socialCache.get(), keep = part => Object.fromEntries(Object.entries(part).filter(([k]) => followed(k)));
-  return { recs: keep(c.recs), cols: keep(c.cols) };
+  return { recs: keep(c.recs), cols: keep(c.cols), names: keep(c.names) };
 };
-const cacheRecs = (id, items, cols) => {
+const cacheRecs = (id, doc) => {
   const c = prunedCache();
-  if (followed(id)) { c.recs[id] = items; if (cols) c.cols[id] = cols; }
+  if (followed(id)) { c.recs[id] = doc.items; c.cols[id] = doc.cols || {}; if (doc.name) c.names[id] = doc.name; else delete c.names[id]; }
   socialCache.set(c);
 };
 // Помилка не зупиняє решту; null (публічного документа немає) кеш не стирає.
@@ -435,38 +431,52 @@ const pullRecs = f => {
   const me = meUid(), k = `${me}|${f.id}`;
   if (pulling.has(k)) return Promise.resolve();
   pulling.add(k);
-  // У кеш кладемо лише те, що радили мені (recsFor): чужі добірки на пристрої не лишаються.
-  return cloud.loadPublic(f.uid).then(r => { if (r && meUid() === me && followed(f.id)) { cacheRecs(f.id, recsFor(friends.get(f.id), r.items), r.cols || {}); socialRedraw(); drawManage(); } })
-    .catch(e => console.warn('рекомендації друга', e))
+  return cloud.loadPublic(f.uid).then(r => {
+    if (meUid() !== me || !followed(f.id)) return;
+    // Людина ще нічого не публікувала: щоб її сторінка не «завантажувалась» вічно, кладемо
+    // порожній список — але лише коли копії ще немає.
+    if (!r && Object.hasOwn(socialCache.get().recs, f.id)) return;
+    cacheRecs(f.id, r || { items: [], cols: {} });
+    socialRedraw();
+  })
+    .catch(e => console.warn('списки друга', e))
     .finally(() => pulling.delete(k));
+};
+const ownOf = (o, k) => (Object.hasOwn(o, k) ? o[k] : undefined);
+// Живий друг: запис, його публічні списки й позначка «мене додали» в нього.
+function addLive(id, name) {
+  const was = friends.get(id);
+  friends.save(id, { uid: id, name: was?.name || name, kind: 'live', follow: true, kept: true, friend: true, hide: false, added: was?.added || Date.now(), lists: was?.lists || [] });
+  pullRecs({ id, uid: id });
+  cloud.follow(id).catch(e => console.warn('додати в друзі', e));
+}
+const addedToast = (id, name) => {
+  // Без входу друг лежить лише тут: кажемо про це одразу.
+  const where = cloud.user ? '' : ` ${t(cloud.available ? 'fr.kept.local' : 'fr.kept.device')}`;
+  toast(t('fr.kept', { name: name || t('fr.unsigned') }) + where, { label: t('fr.kept.go'), action: () => { location.hash = '#/friends/' + id; } });
 };
 
 export const friendActions = {
-  'friend-keep': () => {
+  // З екрана «Люди» (v — uid того, хто додав мене чи оцінив мій список) або зі сторінки списку.
+  'friend-keep': v => {
+    if (v) {
+      const c = socialCache.get(), name = ownOf(c.followers, v)?.name || ownOf(c.replies, v)?.name || '';
+      addLive(v, name);
+      socialRedraw();
+      return addedToast(v, name);
+    }
     if (!mayKeep(cur)) return;
-    const id = friendId(cur), name = nameOf(cur), list = listOf(cur), was = friends.get(id), added = was?.added || Date.now();
-    if (cur.uid) {
-      // Друг міг уже бути (відповів сам або запам'ятаний з іншого посилання): тоді
-      // лише вмикаємо рекомендації й дописуємо цю добірку до запам'ятаних. Загальні
-      // рекомендації запам'ятовуємо (kept) лише із загального посилання.
-      const f = friends.save(id, { uid: id, name: was?.name || name, kind: 'live', follow: true, kept: !!was?.kept || !list, added, lists: addList(was?.lists, list) });
-      // Те, що на сторінці, кладемо одразу лише коли копії ще немає: добірка не має витіснити вже зібране.
-      if (f && !Object.hasOwn(socialCache.get().recs, id)) cacheRecs(id, recsFor(f, cur.items));
-      pullRecs({ id, uid: id });   // на сторінці могла бути лише одна добірка — беремо весь список
-    // Знімок надіслано мені цілком: p: 0 у знімку добірки лише каже, що тайтл у ній без
-    // «раджу», — він теж мій (як і до позначок у знімку); «не раджу» recsFor відкидає.
-    } else friends.save(id, { name, kind: 'snap', follow: true, items: recsFor(null, cur.items.map(({ p, ...x }) => x)), added, lists: addList([], (cur.title || '').slice(0, 40)) });
+    const id = friendId(cur), name = nameOf(cur);
+    if (cur.uid) addLive(id, name);
+    // Знімок надіслано мені цілком: він і є єдиним списком цієї людини («не раджу» в ньому не тримаємо).
+    else friends.save(id, { name, kind: 'snap', follow: true, friend: true, items: cur.items.filter(x => x.a !== 1).map(({ p, ...x }) => x), added: Date.now(), lists: [(cur.title || '').slice(0, 40)].filter(Boolean) });
     redraw();
-    // Кажемо, що саме сталося й де це тепер шукати.
-    const who = name || t('fr.unsigned');
-    // Без входу друг лежить лише тут: кажемо про це одразу.
-    const where = cloud.user ? '' : ` ${t(cloud.available ? 'fr.kept.local' : 'fr.kept.device')}`;
-    toast((list ? t('fr.kept.list', { name: who, list }) : t('fr.kept', { name: who })) + where, { label: t('fr.kept.go'), action: () => { location.hash = '#/friends'; } });
+    addedToast(id, name);
   },
 };
 
 // ── відповіді, кеш і оновлення ────────────────────────────────────
-let unwatch = null, watching = '', socialRedraw = () => {};
+let unwatch = null, unwatchF = null, watching = '', socialRedraw = () => {};
 const syncKey = () => `${cloud.synced('friends')}|${cloud.synced('prefs')}`;
 let lastReplies = null, syncedWas = syncKey();
 // Чи можна вже писати у сховище: з входом — лише після його першого знімка з хмари.
@@ -497,9 +507,10 @@ function syncWatch() {
   const sy = syncKey(), flipped = sy !== syncedWas;
   syncedWas = sy;
   if (uid === watching) { if (flipped) { autoAdd(); later(); } return; }
-  unwatch?.(); unwatch = null; watching = uid; lastReplies = null;
+  unwatch?.(); unwatch = null; unwatchF?.(); unwatchF = null; watching = uid; lastReplies = null;
   if (started) later();   // рядок про видимість оцінок на екрані «Друзі» залежить від входу
   if (uid) unwatch = cloud.watchReplies(map => { if (watching === uid) onReplies(map); });
+  if (uid) unwatchF = cloud.watchFollowers(map => { if (watching === uid) { socialCache.set({ followers: map }); socialRedraw(); } });
   if (uid) replayOutbox();   // оцінки чужих списків, що не встигли дійти минулого разу
   // Запит, початий при запуску (вхід ще не відновився), буде відкинуто: тягнемо наново.
   pullAll();
@@ -521,7 +532,7 @@ const later = () => {
   queueMicrotask(() => {
     queued = false;
     if (friendsChanged) { friendsChanged = false; pullMissing(); }
-    drawManage(); socialRedraw();
+    socialRedraw();
   });
 };
 
@@ -577,7 +588,9 @@ export const replyActions = {
 
 // ── екран «Друзі» ─────────────────────────────────────────────────
 // Фільтри живуть тут, а не у views.js: той імпортує цей модуль, а не навпаки.
-const fr = { who: '', kind: 'all' };
+const fr = { who: '', kind: 'all', tab: 'people', page: '' };
+// #/friends/<id> — сторінка друга; без id — список людей (маршрут ставить це перед малюванням).
+export const setFriendPage = id => { fr.page = id || ''; };
 // Ключ — id друга, а він може збігтись зі службовим словом («constructor»):
 // читаємо мапу лише через own-перевірку.
 const cellOf = (r, id) => (Object.hasOwn(r.cells, id) ? r.cells[id] : null);
@@ -591,10 +604,11 @@ const frNote = n => `<button class="fr-n" data-act="fr-note" title="${esc(n)}" a
 // Два факти окремо: оцінка мого списку (з коментарем) і власна рекомендація друга
 // (★, його оцінка й коментар). Підписи «оцінка» / «радить» — лише коли є обидва.
 function facts(c) {
-  const mine = !!(c.s || c.n), both = mine && c.rec;
+  // has — тайтл є в публічних списках друга (оцінку показуємо); зірка — лише коли він його радить
+  const mine = !!(c.s || c.n), has = c.has ?? c.rec, both = mine && has;
   const star = `<span class="fr-rec" title="${t('fr.rec')}" aria-label="${t('fr.rec')}">${icon('starFill')}</span>`;
   return `${mine ? `<span class="fr-l">${both ? `<i>${t('fr.l.score')}</i>` : ''}${c.s ? `<span class="fr-s">${fmtScore(c.s)}</span>` : ''}${c.n ? frNote(c.n) : ''}</span>` : ''}${
-    c.rec ? `<span class="fr-l rec">${both ? `<i>${t('fr.l.rec')}</i>` : ''}${star}${c.rs ? `<span class="fr-s">${fmtScore(c.rs)}</span>` : ''}${c.rn ? frNote(c.rn) : ''}</span>` : ''}`;
+    has ? `<span class="fr-l rec">${both ? `<i>${t(c.rec ? 'fr.l.rec' : 'fr.l.own')}</i>` : ''}${c.rec ? star : ''}${c.rs ? `<span class="fr-s">${fmtScore(c.rs)}</span>` : ''}${c.rn ? frNote(c.rn) : ''}</span>` : ''}`;
 }
 // На телефоні стовпців друзів немає: ті самі оцінки йдуть рядками під назвою
 // (.fr-stack, перемикає CSS), тож таблицю не треба гортати вбік.
@@ -617,7 +631,7 @@ function frRow(r, cols, showAvg) {
 // з кількох оцінок (одна повторює саму себе); моя оцінка зі списку друга — окремим рядком.
 function friendsBlock(id) {
   const tb = social.table(), r = tb.rows.find(x => x.id === id);
-  const list = r ? tb.cols.map(c => [c, cellOf(r, c.id)]).filter(([, c]) => c && (c.s || c.n || c.rec)) : [];
+  const list = r ? tb.cols.map(c => [c, cellOf(r, c.id)]).filter(([, c]) => c && (c.s || c.n || c.rec || c.has)) : [];
   if (!list.length) return '';
   return `<section class="fr-card"><h3>${t('nav.friends')} <small>${r.n > 1 ? `${t('fr.avg')} ${fmtScore(r.avg)}` : ''}</small></h3>
     ${r.given ? `<p class="fr-mine"><b>${t('fr.me')}</b><span class="fr-s">${fmtScore(r.mine)}</span>${givenMark(r)}</p>` : ''}
@@ -651,7 +665,7 @@ function visLine() {
   return `<p class="fr-vis ${open ? 'open' : ''}">${icon(open ? 'globe' : 'user')}<span>${t(open ? 'fr.vis.open' : 'fr.vis.closed')}</span><button class="btn sm" data-act="fr-open">${t('fr.vis.change')}</button></p>`;
 }
 
-export function renderFriends() {
+function renderTable(top) {
   const c = socialCache.get(), tb = tableOf(c);
   // Відкрили екран — усе, що було, вважаємо баченим (зберігаємо лише коли є що, а з
   // входом — коли налаштування вже приїхали з хмари; тоді екран перемалюється сам).
@@ -663,23 +677,11 @@ export function renderFriends() {
   const cols = fr.who ? tb.cols.filter(x => x.id === fr.who) : tb.cols;
   const rows = tb.rows.filter(r => (!fr.who || cellOf(r, fr.who)) && (fr.kind === 'all' || r.k === fr.kind));
   // Середня друзів має сенс лише для кількох: з однією людиною вона її повторює.
-  const showAvg = cols.length > 1, nF = tb.cols.length;
-  const head = `<header class="page-head"><h1>${t('nav.friends')}</h1><span class="count">${nF ? `${nF} ${tn('friend', nF)} · ` : ''}${rows.length} ${tn('title', rows.length)}</span>
-    <span class="grow"></span><button class="btn" data-act="fr-manage">${icon('user')}${t('fr.manage')}</button></header>${visLine()}`;
+  const showAvg = cols.length > 1;
+  const head = top(`${rows.length} ${tn('title', rows.length)}`);
   if (!tb.rows.length) {
     focusId = '';
-    const nAdded = friends.list().length;
-    // друзі вже є, але спільних тайтлів ще немає — не кажемо «друзів немає»
-    if (nAdded) {
-      app.innerHTML = `${head}<div class="empty">${icon('user')}<b>${t('fr.have.title', { n: nAdded })}</b><p>${t('fr.have.text')}</p>
-        <button class="btn primary" data-act="fr-manage">${icon('user')}${t('fr.manage')}</button></div>`;
-      return;
-    }
-    // є чим ділитись — посилання на власні рекомендації копіюємо просто звідси
-    app.innerHTML = `${head}<div class="empty">${icon('user')}<b>${t('fr.empty.title')}</b>
-      <ol class="fr-steps"><li>${t('fr.step.1')}</li><li>${t('fr.step.2')}</li><li>${t('fr.step.3')}</li></ol><p>${t('fr.empty.text')}</p>
-      ${store.list().some(e => e.rec) ? `<button class="btn primary" data-act="sh-copy" data-v="">${icon('link')}${t('fr.empty.copy')}</button>`
-        : `<button class="btn primary" data-act="go" data-v="share">${icon('share')}${t('nav.share')}</button>`}</div>`;
+    app.innerHTML = `${head}<div class="empty">${icon('user')}<b>${t('fr.table.empty')}</b><p>${t('fr.have.text')}</p></div>`;
     return;
   }
   // Спершу мої тайтли, далі — те, чого в мене немає, а друзі радять.
@@ -695,58 +697,108 @@ export function renderFriends() {
   showFocus();
 }
 
-// ── керування друзями (оверлей) ───────────────────────────────────
+
+// ── люди ──────────────────────────────────────────────────────────
+const who = p => esc(p.name || t('fr.unsigned'));
+const face = p => `<span class="avatar">${esc((p.name || '?').trim()[0]?.toUpperCase() || '?')}</span>`;
+const peopleNow = c => peopleView({ friends: friends.raw(), replies: c.replies, followers: c.followers, recs: c.recs, cols: c.cols, names: c.names, entries: store.list(), seenAt: seenAt() });
+// Порожній екран: як додати першого друга; є чим ділитись — посилання копіюємо просто звідси.
+const emptyPeople = () => `<div class="empty">${icon('user')}<b>${t('fr.empty.title')}</b>
+  <ol class="fr-steps"><li>${t('fr.step.1')}</li><li>${t('fr.step.2')}</li><li>${t('fr.step.3')}</li></ol><p>${t('fr.empty.text')}</p>
+  ${store.list().some(e => e.rec) ? `<button class="btn primary" data-act="sh-copy" data-v="">${icon('link')}${t('fr.empty.copy')}</button>`
+    : `<button class="btn primary" data-act="go" data-v="share">${icon('share')}${t('nav.share')}</button>`}</div>`;
+function renderPeople(top) {
+  const v = peopleNow(socialCache.get());
+  const sub = p => (p.snap ? t('fr.snap') : `${p.lists} ${tn('list', p.lists)} · ${p.shared ? `${p.shared} ${tn('shared', p.shared)}` : t('fr.shared.none')}`);
+  const row = (p, i) => `<li><a class="pp-row" href="#/friends/${esc(p.id)}"><span class="pp-n">${i + 1}</span>${face(p)}
+    <span class="pp-main"><b>${who(p)}${p.fresh ? `<i class="pp-new" title="${t('fr.fresh')}"></i>` : ''}</b><small>${sub(p)}</small></span>${icon('chevR')}</a></li>`;
+  // хто додав мене чи оцінив мої списки: додати у відповідь або прибрати з підказок
+  const hint = (p, text) => `<li class="pp-row">${face(p)}<span class="pp-main"><b>${who(p)}</b><small>${text}</small></span>
+    <button class="btn sm primary" data-act="friend-keep" data-v="${esc(p.id)}">${icon('plus')}${t('fr.add')}</button>
+    <button class="btn sm" data-act="fr-mute" data-v="${esc(p.id)}">${t('fr.hide')}</button></li>`;
+  const any = v.friends.length || v.followers.length || v.raters.length;
+  app.innerHTML = `${top(v.friends.length ? `${v.friends.length} ${tn('friend', v.friends.length)}` : '')}
+    ${v.friends.length ? `<ol class="pp-list">${v.friends.map(row).join('')}</ol>` : any ? `<p class="muted pp-none">${t('fr.none.yet')}</p>` : emptyPeople()}
+    ${v.followers.length ? `<h2 class="pp-h">${t('fr.added.you')}</h2><ul class="pp-list">${v.followers.map(p => hint(p, t('fr.added.you.text'))).join('')}</ul>` : ''}
+    ${v.raters.length ? `<h2 class="pp-h">${t('fr.raters')}</h2><ul class="pp-list">${v.raters.map(p => hint(p, t('fr.rated.n', { n: `${p.n} ${tn('title', p.n)}` }))).join('')}</ul>` : ''}
+    ${v.hidden.length ? `<details class="pp-hidden"><summary>${t('fr.hidden')} <small>${v.hidden.length}</small></summary><ul class="pp-list">${v.hidden.map(p =>
+      `<li class="pp-row">${face(p)}<span class="pp-main"><b>${who(p)}</b></span><button class="btn sm" data-act="fr-restore" data-v="${esc(p.id)}">${icon('refresh')}${t('restore')}</button></li>`).join('')}</ul></details>` : ''}`;
+}
+
+// Сторінка друга: усі його публічні списки (кожен відкриває звичайну сторінку
+// списку) і спільне — тайтли, які є і в мене, з обома оцінками поруч.
+function renderFriend(id) {
+  const f = friends.get(id);
+  if (!f?.friend) { location.hash = '#/friends'; return; }
+  const c = socialCache.get(), snap = f.kind === 'snap', loaded = snap || Object.hasOwn(c.recs, id);
+  const items = snap ? f.items || [] : ownOf(c.recs, id) || [], rep = snap ? null : ownOf(c.replies, id);
+  const name = ownOf(c.names, id) || rep?.name || f.name, p = { name };
+  const lists = snap ? [] : friendLists({ items, cols: ownOf(c.cols, id) }), shared = sharedTitles(store.list(), items);
+  if (!loaded) pullRecs({ id, uid: id });
+  const href = l => (l.kind === 'rec' ? `#u=${id}` : l.kind === 'anti' ? antiHash(id) : listHash(id, l.name, l.key));
+  const label = l => (l.kind === 'rec' ? `${icon('starFill')}${t('fr.list.rec')}` : l.kind === 'anti' ? `${icon('ban')}${t('fr.list.anti')}` : `${icon('folder')}${esc(l.name)}`);
+  const rated = Object.keys(rep?.items || {}).length;
+  const mark = m => (m ? `<span class="badge ${m} static">${t(m === 'rec' ? 'fr.rec' : 'fr.anti')}</span>` : '');
+  const sc = v => (v ? fmtScore(v) : '—');
+  // у знімка посилання немає: його тайтли показуємо просто тут
+  const snapRows = snap ? items.map(x => { remember({ id: x.id, type: x.k === 'movie' ? 'movie' : 'series', kind: x.k, title: x.t, year: x.y, rec: x });
+    return `<li class="fr-sh" data-id="${esc(x.id)}" data-act="${store.get(x.id) ? 'open' : 'preview'}" tabindex="0">${ph(x.id, x.t, 'small')}<span class="fr-sh-t"><b>${esc(x.t)}</b><small>${esc([kindLabel(x.k), x.y].filter(Boolean).join(' · '))}</small></span>
+      <span class="fr-sh-s"><span><b>${sc(x.s)}</b></span></span></li>`; }).join('') : '';
+  app.innerHTML = `<a class="pp-back" href="#/friends">${icon('chevL')}${t('nav.friends')}</a>
+    <header class="page-head pp-head">${face(p).replace('avatar', 'avatar lg')}<h1>${who(p)}</h1>
+      <span class="count">${snap ? t('fr.snap') : loaded ? `${lists.length} ${tn('list', lists.length)} · ${shared.length} ${tn('shared', shared.length)}` : ''}</span></header>
+    ${rated ? `<p class="fr-vis">${icon('chat')}<span>${t('fr.page.rated', { n: `${rated} ${tn('title', rated)}` })}</span><button class="btn sm" data-act="fr-who-table" data-v="${esc(id)}">${t('fr.page.rated.go')}</button></p>` : ''}
+    ${snap ? `<h2 class="pp-h">${esc(f.lists[0] || t('fr.list.rec'))} <small>${items.length}</small></h2><ul class="fr-shared">${snapRows}</ul>`
+    : `<h2 class="pp-h">${t('fr.lists')}</h2>
+      ${!loaded ? `<p class="muted pp-none">${t('fr.lists.loading')}</p>` : lists.length ? `<ul class="pp-list">${lists.map(l =>
+        `<li><a class="pp-row" href="${esc(href(l))}"><span class="pp-ic">${label(l)}</span><span class="grow"></span><small>${l.n} ${tn('title', l.n)}</small>${icon('chevR')}</a></li>`).join('')}</ul>`
+        : `<p class="muted pp-none">${t('fr.lists.none')}</p>`}`}
+    ${!snap && shared.length ? `<h2 class="pp-h">${t('fr.shared')} <small>${shared.length}</small></h2><ul class="fr-shared">${shared.map(r =>
+      `<li class="fr-sh" data-id="${esc(r.id)}" data-act="open" tabindex="0">${ph(r.id, r.t, 'small')}<span class="fr-sh-t"><b>${esc(r.t)}</b><small>${esc([kindLabel(r.k), r.y].filter(Boolean).join(' · '))}</small></span>
+        <span class="fr-sh-s"><span>${who(p)} <b>${sc(r.s)}</b>${r.st ? `<i class="dot st-${r.st}" title="${statusLabel(r.st)}"></i>` : ''}${mark(r.mark)}</span><span>${t('fr.me')} <b class="me">${sc(r.mine)}</b></span></span></li>`).join('')}</ul>` : ''}
+    <div class="pp-foot"><button class="chip danger" data-act="fr-del" data-v="${esc(id)}">${icon('trash')}${t(snap ? 'fr.snap.del' : 'fr.remove')}</button></div>`;
+}
+
+export function renderFriends() {
+  if (fr.page) return renderFriend(fr.page);
+  const tab = (v, label) => `<button class="${fr.tab === v ? 'on' : ''}" data-act="fr-tab" data-v="${v}" role="tab" aria-selected="${fr.tab === v}">${label}</button>`;
+  const top = count => `<header class="page-head"><h1>${t('nav.friends')}</h1><span class="count">${count}</span><span class="grow"></span>
+    <div class="seg fr-tabs" role="tablist">${tab('people', t('fr.tab.people'))}${tab('table', t('fr.tab.table'))}</div></header>${visLine()}`;
+  if (fr.tab === 'table') renderTable(top);
+  else {
+    // Спершу малюємо (крапки «нове» ще видно цього разу), потім вважаємо все баченим,
+    // як і в таблиці; запис іде з markingSeen і нового малювання не викликає.
+    renderPeople(top);
+    const c = socialCache.get(), tb = tableOf(c);
+    if (unseenCount(tb, c.replies, seenAt()) > 0 && ready('prefs')) {
+      markingSeen = true;
+      try { prefs.save('seen', { seenAt: seenStamp(tb, c.replies, Date.now()) }); } finally { markingSeen = false; }
+    }
+  }
+}
+
+// ── дії екрана «Друзі» ────────────────────────────────────────────
 const SNAP_ID = /^s[0-9a-f]{8}$/;   // id знімка (snapId): його тайтлів уже нема, повернути не можна
-const drawManage = () => {
-  if (ui.overlay?.type !== 'friends') return;
-  const c = socialCache.get(), tb = tableOf(c), open = !!prefs.get('social')?.open;
-  const gone = friends.raw().filter(f => f.deleted && !SNAP_ID.test(f.id));
-  const friend = col => {
-    const f = friends.get(col.id), snap = f?.kind === 'snap';
-    if (!f) return '';
-    // Що запам'ятано в цієї людини: загальні рекомендації й добірки — посиланнями на
-    // ці списки, кожне можна забути окремо. Знімок посилання не має — лише назви.
-    const keys = Object.hasOwn(c.cols, f.id) ? c.cols[f.id] : {};
-    const item = (label, list) => (snap ? `<span class="fr-kept plain">${label}</span>`
-      : `<span class="fr-kept"><a href="${esc(friendLink(f.id, list, keys))}">${label}</a><button class="rb" data-act="fr-forget" data-v="${esc(f.id)}" data-list="${esc(list)}" title="${t('fr.forget')}" aria-label="${t('fr.forget')}: ${label}">${icon('close')}</button></span>`);
-    const kept = [...(f.kept && !(snap && f.lists.length) ? [item(t('fr.kept.general'), '')] : []), ...f.lists.map(l => item(esc(l), l))].join('');
-    // «Показувати рекомендації» — лише коли є що показувати: людина, яка тільки
-    // оцінила мій список, свого посилання не давала.
-    const live = !snap && hasKept(f);
-    return `<div class="fr-man"><div class="fr-man-h"><b>${esc(colName(col))}</b>${snap ? `<small class="muted">${t('fr.snap')}</small>` : ''}</div>
-      ${kept ? `<div class="fr-kepts"><small class="muted">${t('fr.kept.label')}</small>${kept}</div>` : `<p class="muted small fr-kepts">${t('fr.kept.none')}</p>`}
-      <div class="fr-man-a">
-        ${live ? chip('fr-follow', f.id, f.follow, `${icon('star')}${t('fr.follow')}`) : ''}
-        ${live || (!snap && Object.hasOwn(c.recs, f.id)) ? `<button class="chip" data-act="fr-drop-recs" data-v="${esc(f.id)}">${t('fr.drop')}</button>` : ''}
-        <button class="chip danger" data-act="fr-del" data-v="${esc(f.id)}">${icon('trash')}${t(snap ? 'fr.snap.del' : 'fr.hide')}</button></div></div>`;
-  };
-  $('.palette', layer).innerHTML = `
-    <div class="pal-head"><h2>${t('fr.manage')}</h2><button class="rb" data-act="close" aria-label="${t('close')}">${icon('close')}</button></div>
-    <div class="pal-body fr-manage">
-      ${cloud.user ? `<button class="toggle ${open ? 'on' : ''}" data-act="fr-open" role="switch" aria-checked="${open}"><span><b>${t('fr.open')}</b><small>${t(open ? 'fr.vis.open' : 'fr.vis.closed')}</small></span><i></i></button>`
-        : cloud.available ? `<p class="muted small">${t('fr.vis.signin')}</p>` : ''}
-      ${tb.cols.length ? tb.cols.map(friend).join('') : `<p class="muted small">${t('fr.nofriends')}</p>`}
-      ${gone.length || tb.hidden ? `<h4>${t('fr.hidden')}</h4>` : ''}
-      ${gone.map(f => `<div class="fr-man"><div class="fr-man-h"><b>${esc((Object.hasOwn(c.replies, f.id) && c.replies[f.id].name) || t('fr.unsigned'))}</b>
-        <button class="chip" data-act="fr-restore" data-v="${esc(f.id)}">${icon('refresh')}${t('restore')}</button></div></div>`).join('')}
-      ${tb.hidden ? `<p class="muted small">${t('fr.more', { n: tb.hidden })}</p>` : ''}
-    </div>`;
-};
-// Таблиця під оверлеєм оновлюється одразу, а не коли його закриють.
-const manageDone = () => { drawManage(); socialRedraw(); };
-const friendName = (id, f) => { const rep = socialCache.get().replies; return (Object.hasOwn(rep, id) && rep[id].name) || f.name || t('fr.unsigned'); };
+const manageDone = () => socialRedraw();
+const friendName = (id, f) => { const c = socialCache.get(); return ownOf(c.names, id) || ownOf(c.replies, id)?.name || f.name || t('fr.unsigned'); };
 
 Object.assign(friendActions, {
   'fr-who': v => { fr.who = v; renderFriends(); },
   'fr-kind': v => { fr.kind = v; renderFriends(); },
-  'fr-manage': () => {
-    showOverlay({ type: 'friends' }, `<div class="palette narrow" role="dialog" aria-label="${t('fr.manage')}"></div>`);
-    drawManage();
+  'fr-tab': v => { fr.tab = v === 'table' ? 'table' : 'people'; renderFriends(); },
+  // зі сторінки друга — до таблиці з його оцінками моїх списків
+  'fr-who-table': v => { Object.assign(fr, { tab: 'table', who: v, kind: 'all' }); location.hash = '#/friends'; },
+  // Прибрати з підказок «Тебе додали» / «Оцінили твої списки»; повернути — зі списку прихованих.
+  'fr-mute': v => {
+    const c = socialCache.get(), was = friends.get(v), name = was?.name || ownOf(c.followers, v)?.name || ownOf(c.replies, v)?.name || '';
+    friends.save(v, { uid: v, name, kind: 'live', follow: false, kept: false, friend: false, hide: true, added: was?.added || Date.now(), lists: [] });
+    manageDone();
+    toast(t('fr.muted', { name: name || t('fr.unsigned') }), { label: t('restore'), action: () => { friends.save(v, { hide: false }); manageDone(); } });
   },
   'fr-note': (v, el) => { el.setAttribute('aria-expanded', String(el.classList.toggle('open'))); },
   // «Усі оцінки» з картки: закриваємо її й показуємо рядок цього тайтла без фільтрів.
   'fr-all': v => {
-    Object.assign(fr, { who: '', kind: 'all' });
+    Object.assign(fr, { who: '', kind: 'all', tab: 'table' });
     focusId = v;
     if (location.hash === '#/friends') { closeOverlay(); renderFriends(); } else location.hash = '#/friends';
   },
@@ -766,43 +818,6 @@ Object.assign(friendActions, {
     manageDone();
     toast(t(open ? 'fr.open.off' : 'fr.open.on'), { ms: 4200 });
   },
-  'fr-follow': v => {
-    const f = friends.get(v);
-    if (!f || f.kind !== 'live' || !hasKept(f)) return;
-    friends.save(v, { follow: !f.follow });
-    if (!f.follow) pullRecs({ id: v, uid: v });   // нові рядки зʼявляються без ручного перемальовування (pullRecs малює сам)
-    manageDone();
-  },
-  // «×» біля запам'ятаного: забуваємо лише загальні рекомендації (без data-list) або
-  // лише цю добірку; у кеші лишається тільки те, що досі запам'ятане.
-  'fr-forget': (v, el) => {
-    const f = friends.get(v), list = el.dataset.list || '';
-    if (!f || f.kind !== 'live') return;
-    const next = friends.save(v, list ? { lists: f.lists.filter(l => l !== list) } : { kept: false });
-    const c = prunedCache();
-    if (next && Object.hasOwn(c.recs, v)) c.recs[v] = recsFor(next, c.recs[v]);
-    socialCache.set(c);
-    manageDone();
-    // Помилились — «Повернути»: запам'ятане стає як було, а рекомендації дочитуємо наново
-    // (з кешу їх уже прибрано).
-    toast(list ? t('fr.forgot', { name: list }) : t('fr.forgot.general'), { label: t('restore'), action: () => {
-      if (!friends.get(v)) return;
-      friends.save(v, { kept: f.kept, lists: f.lists, follow: f.follow });
-      pullRecs({ id: v, uid: v });
-      manageDone();
-    } });
-  },
-  // Справді забуваємо все, що запам'ятали в цієї людини: «Показувати» вже нічого не
-  // поверне. Її оцінки моїх списків лишаються.
-  'fr-drop-recs': async v => {
-    const f = friends.get(v);
-    if (!f || f.kind !== 'live') return;
-    if (!await confirmBox({ title: t('fr.drop.title'), text: t('fr.drop.text', { name: friendName(v, f) }), ok: t('fr.drop'), danger: true })) return;
-    friends.save(v, { follow: false, kept: false, lists: [] });
-    socialCache.set(prunedCache());
-    manageDone();
-    toast(t('fr.dropped'));
-  },
   // Сховати — це лише прибрати стовпець (повертається з прихованих разом з оцінками
   // й запам'ятаним: воно лишається на мітці видалення — friendTomb).
   // Видалити оцінки людини з хмари — окремий свідомий вибір галочкою; коли зараз це
@@ -816,14 +831,15 @@ Object.assign(friendActions, {
       if (!await confirmBox({ title: t('fr.snap.del.title'), text: t('fr.snap.del.text'), ok: t('fr.snap.del'), danger: true })) return;
       friends.remove(v);
       socialCache.set(prunedCache());
-      manageDone();
+      if (fr.page === v) location.hash = '#/friends'; else manageDone();
       return;
     }
     const res = await confirmBox({ title: t('fr.hide.title', { name }), text: t('fr.hide.text'), ok: t('fr.hide'), check: { label: t('fr.hide.check'), ok: t('fr.hide.del'), danger: true } });
     if (!res) return;
     friends.remove(v);
     socialCache.set(prunedCache());
-    manageDone();
+    cloud.unfollow(v).catch(e => console.warn('прибрати з друзів', e));   // у людини зникає «тебе додали»
+    if (fr.page === v) location.hash = '#/friends'; else manageDone();
     if (!res.checked) { toast(t('fr.hide.done', { name }), { ms: 4200 }); return; }
     // ok: true — видалено; null — за 8 с підтвердження не дочекались, але запит лишився
     // в черзі й дійде сам (казати «не видалено» було б неправдою); false — не видаляли.
@@ -838,9 +854,13 @@ Object.assign(friendActions, {
   // Мітка видалення імені не має: ім'я підтягнеться з відповіді, коли вона є (friendTable).
   // Запам'ятане в людини (kept, lists) мітка зберегла — повертаємо його й знову показуємо.
   'fr-restore': v => {
+    const hid = friends.get(v);
+    if (hid?.hide) { friends.save(v, { hide: false }); return manageDone(); }   // лише прибраний з підказок
     const gone = friends.raw().find(f => f.id === v && f.deleted && !SNAP_ID.test(v));
     if (!gone) return;
-    friends.save(v, { uid: v, name: '', kind: 'live', follow: hasKept(gone), kept: !!gone.kept, lists: gone.lists || [], added: Date.now() });
+    const was = hasKept(gone);   // був другом — повертається другом, разом зі своїми списками
+    friends.save(v, { uid: v, name: '', kind: 'live', follow: was, kept: !!gone.kept, friend: was, lists: gone.lists || [], added: Date.now() });
+    if (was) { pullRecs({ id: v, uid: v }); cloud.follow(v).catch(e => console.warn('додати в друзі', e)); }
     manageDone();
   },
 });

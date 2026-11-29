@@ -8,7 +8,7 @@ import { FIREBASE, GOOGLE_CLIENT_ID, SITE_URL } from './config.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cleanRecs, listNames } from './logic.js';
-import { cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
+import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
 import { t, getLang } from './i18n.js';
 
 const V = '10.14.1', CDN = `https://www.gstatic.com/firebasejs/${V}/`;
@@ -41,6 +41,7 @@ export const cloud = {
   synced: name => !!cloud.user && syncedNow.has(name),
   init, signIn, signOut, loadPublic, publishNow, setName,
   sendReply, loadReply, loadReplies, watchReplies, deleteReply,
+  follow, unfollow, watchFollowers,
 };
 
 function set(state) { cloud.state = state; subs.forEach(fn => fn()); }
@@ -361,4 +362,33 @@ async function deleteReply(ownerUid, friendUid) {
   needUid(ownerUid, friendUid);
   const c = await sdk();
   await c.fs.deleteDoc(replyRef(c, ownerUid, friendUid));
+}
+
+// ── «мене додали в друзі»: public/{кого}/followers/{хто} ───────────
+// Запис пише той, хто додав; читає він і той, кого додали. Так людина бачить, хто
+// додав її в друзі, і може додати у відповідь. Підтвердження не потрібне.
+const followerRef = (c, owner, who) => c.fs.doc(c.db, 'public', owner, 'followers', who);
+async function follow(ownerUid) {
+  if (!cloud.user || ownerUid === cloud.user.uid) return;
+  needUid(ownerUid, cloud.user.uid);
+  const c = await sdk();
+  await c.fs.setDoc(followerRef(c, ownerUid, cloud.user.uid), { name: (store.settings.name || '').slice(0, 80), at: Date.now() });
+}
+async function unfollow(ownerUid) {
+  if (!cloud.user || ownerUid === cloud.user.uid) return;
+  needUid(ownerUid, cloud.user.uid);
+  const c = await sdk();
+  await c.fs.deleteDoc(followerRef(c, ownerUid, cloud.user.uid));
+}
+// Стежить за тими, хто додав поточного користувача; повертає відписку. Знімок із
+// кешу пропускаємо з тієї ж причини, що й у відповідях.
+function watchFollowers(cb) {
+  let off = null, stopped = false;
+  sdk().then(c => {
+    if (stopped || !cloud.user) return;
+    off = c.fs.onSnapshot(c.fs.collection(c.db, 'public', cloud.user.uid, 'followers'), { includeMetadataChanges: true },
+      snap => { if (!snap.metadata.fromCache) cb(Object.fromEntries(snap.docs.filter(d => isUid(d.id)).map(d => [d.id, cleanFollower(d.data())]).filter(([, v]) => v))); },
+      err => console.warn('хто додав', err));
+  }).catch(() => {});
+  return () => { stopped = true; off?.(); };
 }

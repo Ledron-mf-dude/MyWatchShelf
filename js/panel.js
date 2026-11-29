@@ -774,6 +774,8 @@ function buildSave() {
     name, f: o.f, key: old?.key || listdefs.get(defId(name))?.key || (mayKey() ? listKey() : undefined),
     plus: empty ? [] : picked.filter(id => !hit.has(id)),
     minus: empty ? [] : [...hit].filter(id => !pk.has(id) && !o.pending.has(id)),
+    // перейменована особиста добірка лишається особистою: інакше під новою назвою вона б опублікувалась
+    priv: !!(old?.priv || listdefs.get(defId(name))?.priv),
   });
   if (!o.edit || o.back) return openShare(name);
   closeOverlay();

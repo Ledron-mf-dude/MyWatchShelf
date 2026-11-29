@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { makeSynced, defId } from '../js/synced.js';
 import * as social from '../js/social.js';
 import { sanitize, filterSort } from '../js/logic.js';
-import { cleanListFilter, isEmptyFilter, listDiff, publicOver, cleanListDef, cleanReply, cleanFriend, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, SKEW, replyItem, replyMode, shelfScores, returnHash, cleanPrefs, isUid, replyPatch, replyWrite, recsMissing, publishOpen, recsFor, needsKeep, addList, seenAtOf, canWrite, sendList, scoreLines, cleanReplyMem, openNotice, ownView, defaultName, nameStep, listVis, pubItem, publishReady } from '../js/social.js';
+import { cleanListFilter, isEmptyFilter, listDiff, publicOver, cleanListDef, cleanReply, cleanFriend, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, SKEW, replyItem, replyMode, shelfScores, returnHash, cleanPrefs, isUid, replyPatch, replyWrite, recsMissing, publishOpen, seenAtOf, canWrite, sendList, scoreLines, cleanReplyMem, openNotice, ownView, defaultName, nameStep, cleanFollower, friendLists, sharedTitles, peopleView, markOfItem, listVis, pubItem, publishReady } from '../js/social.js';
 
 test('synced: свіжіше перемагає, видалене лишається міткою', () => {
   const s = makeSynced('t1', r => (typeof r?.id === 'string' ? r : null));
@@ -164,9 +164,9 @@ test('friendTable: оцінка мого списку й рекомендаці�
   });
   assert.deepEqual(tb.cols.map(c => c.name), ['Іра', 'Олег']);   // за іменем, а не за часом додавання
   const a = tb.rows.find(r => r.id === 'tt0000001'), b = tb.rows.find(r => r.id === 'tt0000002');
-  assert.deepEqual(a.cells.oleh, { s: 8, n: '', rec: true, rs: 6, rn: '' });
+  assert.deepEqual(a.cells.oleh, { s: 8, n: '', rec: true, has: true, rs: 6, rn: '' });
   assert.equal(a.avg, 8.8); assert.equal(a.mine, 10); assert.equal(a.have, true); assert.equal(a.only, false);
-  assert.deepEqual(b.cells.oleh, { s: 0, n: '', rec: true, rs: 9, rn: '' });
+  assert.deepEqual(b.cells.oleh, { s: 0, n: '', rec: true, has: true, rs: 9, rn: '' });
   assert.equal(b.have, false); assert.equal(b.cells.ira, undefined);
   assert.equal(b.avg, 9); assert.equal(b.only, true);
   // свої тайтли — першими, рядки лише з рекомендацій — після них
@@ -284,47 +284,18 @@ test('cleanFriend: lists — назви добірок без сміття й п
   assert.equal(cleanFriend({ id: 'oleh', lists: Array.from({ length: 12 }, (_, i) => 'л' + i) }).lists.length, 8);
   assert.deepEqual(cleanFriend({ id: 's00000001', kind: 'snap', items: [] }).lists, []);
 });
-test('addList: нова назва в кінець, без повторів, лишаються останні 8', () => {
-  assert.deepEqual(addList([], 'Нові'), ['Нові']);
-  assert.deepEqual(addList(['Нові'], 'Нові'), ['Нові']);
-  assert.deepEqual(addList(['Нові'], ''), ['Нові']);
-  assert.deepEqual(addList(undefined, ''), []);
-  const full = Array.from({ length: 8 }, (_, i) => 'л' + i);
-  assert.deepEqual(addList(full, 'Нові'), [...full.slice(1), 'Нові']);
-});
-test('recsFor: загальні рекомендації й лише ті добірки, що надіслані мені', () => {
-  const items = [{ id: 'tt0000001' }, { id: 'tt0000002', p: 0, l: ['Нові'] }, { id: 'tt0000003', p: 0, l: ['Чужа'] },
-    { id: 'tt0000004', l: ['Чужа'] }, { id: 'tt0000005', p: 0 }];
-  const ids = f => recsFor(f, items).map(x => x.id);
-  assert.deepEqual(ids(F('oleh', { kept: true })), ['tt0000001', 'tt0000004']);
-  assert.deepEqual(ids(F('oleh', { kept: true, lists: ['Нові'] })), ['tt0000001', 'tt0000002', 'tt0000004']);
-  // загальних рекомендацій не запам'ятовували — лише запам'ятана добірка
-  assert.deepEqual(ids(F('oleh', { lists: ['Нові'] })), ['tt0000002']);
-  assert.deepEqual(ids(F('oleh')), []);
-  assert.deepEqual(ids({ id: 'без-lists' }), []);
-  assert.deepEqual(ids(null), ['tt0000001', 'tt0000004']);                      // ще не збережений друг
-  assert.deepEqual(ids(cleanFriend({ id: 's00000001', kind: 'snap', items: [] })), ['tt0000001', 'tt0000004']);
-  assert.deepEqual(recsFor(F('oleh'), undefined), []);
-});
-test('friendTable: тайтл лише з чужої добірки не показується як «радив»', () => {
-  const recs = { oleh: [{ id: 'tt0000001', t: 'A', k: 'series', s: 6 }, { id: 'tt0000002', t: 'B', k: 'anime', s: 9, n: 'не мені', p: 0, l: ['Нові'] }] };
-  const rows = f => friendTable({ entries: [], friends: [f], replies: {}, recs }).rows.map(r => r.id).sort();
-  assert.deepEqual(rows(F('oleh', { follow: true })), ['tt0000001']);
-  assert.deepEqual(rows(F('oleh', { follow: true, lists: ['Нові'] })), ['tt0000001', 'tt0000002']);
-});
-test('needsKeep: коли на сторінці друга потрібна кнопка «Запам’ятати»', () => {
-  assert.equal(needsKeep(null, ''), true);                                      // ще не друг
-  assert.equal(needsKeep(F('oleh'), ''), true);                                 // додався сам, бо відповів
-  assert.equal(needsKeep(F('oleh', { follow: true }), ''), false);
-  assert.equal(needsKeep(F('oleh', { follow: true }), 'Нові'), true);           // цієї добірки ще не запам'ятали
-  assert.equal(needsKeep(F('oleh', { follow: true, lists: ['Нові'] }), 'Нові'), false);
-  assert.equal(needsKeep(cleanFriend({ id: 's00000001', kind: 'snap', items: [] }), 'Нові'), false);
-  // запам'ятали лише добірку: на загальному посиланні кнопка ще потрібна, на цій добірці — ні
-  const one = F('oleh', { follow: true, kept: false, lists: ['Нові'] });
-  assert.equal(needsKeep(one, ''), true);
-  assert.equal(needsKeep(one, 'Нові'), false);
-  // рекомендації вимкнено, але запам'ятане лишилось — кнопки немає
-  assert.equal(needsKeep(F('oleh', { follow: false, kept: true }), ''), false);
+test('friendTable: з публічних списків друга — те, що він радить, і те, що є в мене', () => {
+  const recs = { oleh: [{ id: 'tt0000001', t: 'A', k: 'series', s: 6 }, { id: 'tt0000002', t: 'B', k: 'anime', s: 9, p: 0, l: ['Нові'] },
+    { id: 'tt0000003', t: 'C', k: 'anime', s: 2, p: 0, a: 1 }] };
+  const tb = entries => friendTable({ entries, friends: [F('oleh', { friend: true })], replies: {}, recs });
+  // тайтл лише з добірки, якого в мене немає, таблицю не роздуває; «не раджу» — ніколи
+  assert.deepEqual(tb([]).rows.map(r => r.id), ['tt0000001']);
+  const mine = tb([{ id: 'tt0000002', title: 'B', kind: 'anime', score: 7 }, { id: 'tt0000003', title: 'C', kind: 'anime', score: 3 }]);
+  assert.deepEqual(mine.rows.map(r => r.id).sort(), ['tt0000001', 'tt0000002']);
+  // є в мене і в його добірці: оцінку видно, але «радить» — ні
+  assert.deepEqual(mine.rows.find(r => r.id === 'tt0000002').cells.oleh, { s: 0, n: '', rec: false, has: true, rs: 9, rn: '' });
+  // хто лише оцінив мій список, той не друг: його списків не читаємо
+  assert.equal(friendTable({ entries: [], friends: [F('oleh')], replies: {}, recs }).rows.length, 0);
 });
 test('friendTable: id «constructor» і «toString» не ламають зведення', () => {
   const snap = cleanFriend({ id: 'toString', kind: 'snap', name: 'Знімок', follow: true, added: 2, items: [{ id: 'tt0000003', t: 'C', k: 'movie', s: 7 }] });
@@ -336,7 +307,7 @@ test('friendTable: id «constructor» і «toString» не ламають зве
   });
   assert.deepEqual(tb.cols.map(c => c.name), ['Знімок', 'Свій']);
   assert.equal(tb.rows.length, 1);
-  assert.deepEqual(tb.rows[0].cells.toString, { s: 0, n: '', rec: true, rs: 7, rn: '' });
+  assert.deepEqual(tb.rows[0].cells.toString, { s: 0, n: '', rec: true, has: true, rs: 7, rn: '' });
   const tb2 = friendTable({
     entries: [], friends: [F('constructor', { follow: true, name: 'Свій' }), F('valueOf', { name: 'Інший' })],
     replies: { valueOf: R('Ім', { tt0000001: { s: 6, t: 'A' } }) },
@@ -357,14 +328,14 @@ test('friendTable: однаковий added розрізняє id; чужа ві
 test('friendTable: знімок і відповідь лише з коментарем', () => {
   const snap = cleanFriend({ id: 's00000001', kind: 'snap', name: 'Знімок', items: [{ id: 'tt0000005', t: 'E', k: 'anime', s: 9 }] });
   const tb = friendTable({ entries: [], friends: [snap], replies: {}, recs: {} });
-  assert.deepEqual(tb.rows[0].cells.s00000001, { s: 0, n: '', rec: true, rs: 9, rn: '' });
+  assert.deepEqual(tb.rows[0].cells.s00000001, { s: 0, n: '', rec: true, has: true, rs: 9, rn: '' });
   // відповідь без оцінки, але з текстом: у середню йде оцінка з рекомендації, обидва коментарі на місці
   const c = friendTable({
     entries: [], friends: [F('oleh', { follow: true })],
     replies: { oleh: R('Олег', { tt0000001: { s: 0, n: 'текст', t: 'A' } }) },
     recs: { oleh: [{ id: 'tt0000001', t: 'A', k: 'series', s: 6, n: 'раджу' }] },
   });
-  assert.deepEqual(c.rows[0].cells.oleh, { s: 0, n: 'текст', rec: true, rs: 6, rn: 'раджу' });
+  assert.deepEqual(c.rows[0].cells.oleh, { s: 0, n: 'текст', rec: true, has: true, rs: 6, rn: 'раджу' });
   assert.equal(c.rows[0].avg, 6); assert.equal(c.rows[0].only, false);
 });
 test('synced: id __proto__ відкидається скрізь', () => {
@@ -394,7 +365,7 @@ test('socialCache: читання очищає, set замінює лише св
     assert.deepEqual(Object.keys(d.replies), ['u2']);   // секція замінена цілком
     assert.deepEqual(d.recs.f1.map(x => x.id), ['tt0000002']);   // інша секція вціліла
     socialCache.clear();
-    assert.deepEqual(socialCache.get(), { replies: {}, recs: {}, cols: {} });
+    assert.deepEqual(socialCache.get(), { replies: {}, recs: {}, cols: {}, names: {}, followers: {} });
   } finally { delete globalThis.localStorage; }
 });
 
@@ -603,11 +574,13 @@ test('cleanFriend: kept — запам’ятані загальні реком�
   assert.equal(cleanFriend({ id: 'oleh', kept: 'так' }).kept, false);
   assert.equal(cleanFriend({ id: 's00000001', kind: 'snap', items: [] }).kept, true);
 });
-test('wantsRecs: рекомендації читаємо лише в того, кого запам’ятали й не вимкнули', () => {
+test('wantsRecs: публічні списки читаємо лише в друга, доданого кнопкою', () => {
   assert.equal(wantsRecs(F('oleh', { follow: true })), true);
   assert.equal(wantsRecs(F('oleh', { follow: true, kept: false, lists: ['Нові'] })), true);
   assert.equal(wantsRecs(F('oleh', { follow: true, kept: false })), false);   // лише оцінив мій список
-  assert.equal(wantsRecs(F('oleh', { follow: false, kept: true })), false);
+  assert.equal(wantsRecs(F('oleh', { follow: false, kept: true })), true);    // старий запис: щось запам'ятано — друг
+  assert.equal(wantsRecs(F('oleh', { friend: true })), true);
+  assert.equal(wantsRecs(F('oleh', { kept: true, friend: false })), false);
   assert.equal(wantsRecs({ id: 'oleh', deleted: true }), false);
   assert.equal(wantsRecs(null), false);
   assert.equal(hasKept(F('oleh')), false);
@@ -849,7 +822,7 @@ test('givenScores: мої оцінки зі списків друзів — че
   assert.deepEqual(givenScores({}), {});
 });
 test('friendTable: «Я» — оцінка з полиці, інакше поставлена на списку друга (з позначкою)', () => {
-  const F = id => ({ id, uid: id, name: id, kind: 'live', follow: true, kept: true, added: 1, lists: [] });
+  const F = id => ({ id, uid: id, name: id, kind: 'live', follow: true, kept: true, friend: true, added: 1, lists: [] });
   const recs = { oleh: [{ id: 'tt0000001', t: 'A', k: 'movie', s: 9 }, { id: 'tt0000002', t: 'B', k: 'movie', s: 8 }, { id: 'tt0000003', t: 'C', k: 'movie', s: 7 }] };
   const entries = [{ id: 'tt0000001', title: 'A', kind: 'movie', score: 6 }, { id: 'tt0000003', title: 'C', kind: 'movie', score: 0 }];
   const tb = friendTable({ entries, friends: [F('oleh')], replies: {}, recs, given: { tt0000001: 10, tt0000002: 7.5, tt0000003: 5, constructor: 3 } });
@@ -892,21 +865,6 @@ test('friendTable: стовпці — за іменем без огляду на
   assert.deepEqual(order([F('u1', '', 1), F('u3', '', 3), F('u4', '', 4), F('u2', '', 99)]), a);
 });
 
-test('«не раджу»: лише-anti тайтл не рекомендація — ні в recsFor, ні в таблиці «Друзі»', () => {
-  const items = [{ id: 'tt0000001', st: 'done' }, { id: 'tt0000002', p: 0, a: 1, st: 'dropped' }];
-  assert.deepEqual(recsFor(F('oleh', { kept: true }), items).map(x => x.id), ['tt0000001']);
-  assert.deepEqual(recsFor(null, items).map(x => x.id), ['tt0000001']);
-  const recs = { oleh: items.map(x => ({ ...x, t: x.id, k: 'anime', s: 8 })) };
-  const rows = friendTable({ entries: [], friends: [F('oleh', { kept: true, follow: true })], replies: {}, recs }).rows.map(r => r.id);
-  assert.deepEqual(rows, ['tt0000001']);
-});
-test('«не раджу» в запам’ятаній добірці — теж не рекомендація', () => {
-  const items = [{ id: 'tt0000001', p: 0, l: ['Нові'] }, { id: 'tt0000002', p: 0, a: 1, l: ['Нові'], st: 'dropped' }];
-  assert.deepEqual(recsFor(F('oleh', { lists: ['Нові'] }), items).map(x => x.id), ['tt0000001']);
-  const recs = { oleh: items.map(x => ({ ...x, t: x.id, k: 'anime', s: 8 })) };
-  const rows = friendTable({ entries: [], friends: [F('oleh', { follow: true, lists: ['Нові'] })], replies: {}, recs }).rows.map(r => r.id);
-  assert.deepEqual(rows, ['tt0000001']);
-});
 test('«не раджу»: запис із anti рахується публікованим, а посилання на список має зарезервований ключ', async () => {
   const { antiHash, publicOver } = await import('../js/social.js');
   assert.equal(publicOver([{ anti: true }, { rec: true }, {}], []), 0);
@@ -962,4 +920,46 @@ test('особисті списки: очищення записів, ключі
   assert.equal(publishReady(true, false, true), false);
   assert.equal(publishReady(true, true, true), true);
   assert.equal(publishReady(false, false, false), true);
+});
+
+test('cleanFriend: поле friend і перехід старих записів', () => {
+  assert.equal(F('oleh').friend, false);                                   // додався сам, бо оцінив
+  assert.equal(F('oleh', { follow: true }).friend, true);                  // стежили → щось запам'ятано
+  assert.equal(F('oleh', { lists: ['Нові'] }).friend, true);
+  assert.equal(F('oleh', { kept: true, friend: false }).friend, false);    // явне значення перемагає
+  assert.equal(cleanFriend({ id: 's00000001', kind: 'snap', items: [], friend: false }).friend, true);
+  assert.equal(F('oleh', { hide: true }).hide, true);
+  assert.equal('hide' in F('oleh', { hide: true, friend: true }), false);  // друг схованим не буває
+  assert.equal('hide' in F('oleh'), false);
+});
+test('friendLists і sharedTitles: списки людини й спільні тайтли', () => {
+  const items = [{ id: 'tt0000001', s: 9, st: 'done' }, { id: 'tt0000002', s: 4, p: 0, a: 1 }, { id: 'tt0000003', s: 7, p: 0, l: ['Аніме', 'Без ключа'] },
+    { id: 'tt0000004', s: 8, l: ['Аніме'] }];
+  assert.deepEqual(friendLists({ items, cols: { abc123: 'Аніме', zzz999: 'Порожня' } }), [
+    { kind: 'rec', name: '', key: '', n: 2 }, { kind: 'anti', name: '', key: 'anti', n: 1 },
+    { kind: 'col', name: 'Аніме', key: 'abc123', n: 2 }, { kind: 'col', name: 'Без ключа', key: '', n: 1 }]);
+  assert.deepEqual(friendLists(null), []);
+  assert.deepEqual([markOfItem(items[0]), markOfItem(items[1]), markOfItem(items[2]), markOfItem(null)], ['rec', 'anti', '', '']);
+  const mine = [{ id: 'tt0000002', title: 'Б', kind: 'anime', score: 8 }, { id: 'tt0000001', title: 'А', kind: 'series', score: 0 }, { id: 'tt0000009', title: 'Я', kind: 'movie', score: 5 }];
+  assert.deepEqual(sharedTitles(mine, items).map(r => [r.id, r.mine, r.s, r.st, r.mark]), [['tt0000001', 0, 9, 'done', 'rec'], ['tt0000002', 8, 4, '', 'anti']]);
+  assert.deepEqual(sharedTitles(mine, undefined), []);
+});
+test('peopleView: друзі, ті, хто додав мене, і ті, хто оцінив мої списки', () => {
+  const friends = [F('oleh', { friend: true, name: 'Олег' }), F('vika'), F('gone', { friend: true }), F('constructor', { friend: true, name: 'К' }), F('muted', { hide: true })];
+  friends[2] = { id: 'gone', deleted: true, updated: 5 };
+  const replies = { oleh: { ...R('Олег', { tt0000001: { s: 8 } }), updated: 50 }, vika: R('Віка', { tt0000001: { s: 5 } }), gone: R('Г', { tt0000001: { s: 1 } }),
+    ira: R('Іра', { tt0000001: { s: 3 } }), empty: R('Порожній', {}), muted: R('М', { tt0000001: { s: 2 } }) };
+  const followers = { ira: { name: 'Ірина', at: 1 }, oleh: { name: 'Олег', at: 1 }, gone: { name: 'Г', at: 1 }, bo: { name: 'Бо', at: 1 } };
+  const v = peopleView({
+    friends, replies, followers, entries: [{ id: 'tt0000001', title: 'A', kind: 'series', score: 7 }], seenAt: 20,
+    recs: { oleh: [{ id: 'tt0000001', s: 9 }, { id: 'tt0000002', s: 5, p: 0, l: ['Нові'] }] }, cols: { oleh: { abc123: 'Нові' } }, names: { oleh: 'Олег Новий' },
+  });
+  assert.deepEqual(v.friends, [
+    { id: 'constructor', snap: false, name: 'К', lists: 0, shared: 0, fresh: false },
+    { id: 'oleh', snap: false, name: 'Олег Новий', lists: 2, shared: 1, fresh: true }]);
+  assert.deepEqual(v.followers, [{ id: 'bo', name: 'Бо' }, { id: 'ira', name: 'Ірина' }]);   // друг і видалений сюди не йдуть
+  assert.deepEqual(v.raters, [{ id: 'vika', name: 'Віка', n: 1 }]);                            // хто додав — уже вище; порожня відповідь не рахується
+  assert.deepEqual(v.hidden.map(h => h.id).sort(), ['gone', 'muted']);
+  assert.deepEqual(cleanFollower({ name: '  Бо  ', at: 5, junk: 1 }, 100), { name: 'Бо', at: 5 });
+  assert.equal(cleanFollower(null), null);
 });

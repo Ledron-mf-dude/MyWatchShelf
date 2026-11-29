@@ -4,7 +4,7 @@
 // даних і без DOM — тож працює й під Node. Хмара тут не імпортується:
 // вона сама підписується через onLocal і кличе applyRemote.
 
-import { cleanListDef, cleanPrefs, cleanFriend, friendTomb, cleanReply, cleanReplyMem, cleanOutbox, emptyBox, defId } from './social.js';
+import { cleanListDef, cleanPrefs, cleanFriend, friendTomb, cleanReply, cleanReplyMem, cleanOutbox, emptyBox, defId, cleanFollower } from './social.js';
 import { cleanRecs, cleanCols } from './logic.js';
 
 function load(key) {
@@ -87,14 +87,16 @@ export { defId };
 const CACHE_KEY = 'mws.social.cache.v1';
 export const socialCache = {
   get() {
-    const raw = load(CACHE_KEY), replies = {}, recs = {}, cols = {};
+    const raw = load(CACHE_KEY), replies = {}, recs = {}, cols = {}, names = {}, followers = {};
     // «__proto__» як ключ задав би прототип секції замість запису — пропускаємо;
     // решту службових слів читачі беруть лише через own-перевірку.
     const part = v => Object.entries(v && typeof v === 'object' ? v : {}).filter(([k]) => k !== '__proto__');
     for (const [k, v] of part(raw.replies)) replies[k] = cleanReply(v);
     for (const [k, v] of part(raw.recs)) recs[k] = cleanRecs({ items: v }).items;
     for (const [k, v] of part(raw.cols)) { const c = cleanCols(v); if (Object.keys(c).length) cols[k] = c; }
-    return { replies, recs, cols };
+    for (const [k, v] of part(raw.names)) if (typeof v === 'string' && v.trim()) names[k] = v.trim().slice(0, 80);
+    for (const [k, v] of part(raw.followers)) { const f = cleanFollower(v); if (f) followers[k] = f; }
+    return { replies, recs, cols, names, followers };
   },
   // patch ({ replies }, { recs } і/або { cols }) замінює відповідну частину цілком
   set(patch) { persist(CACHE_KEY, { ...socialCache.get(), ...patch }); },

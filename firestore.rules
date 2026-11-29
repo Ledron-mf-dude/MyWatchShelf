@@ -37,5 +37,16 @@ service cloud.firestore {
         && request.resource.data.name is string && request.resource.data.name.size() <= 80;
       allow delete: if request.auth != null && (request.auth.uid == owner || request.auth.uid == friend);
     }
+
+    // «Мене додали в друзі»: запис пише той, хто додав; читають він і той, кого
+    // додали; прибрати може будь-хто з двох.
+    match /public/{owner}/followers/{follower} {
+      allow read: if request.auth != null && (request.auth.uid == owner || request.auth.uid == follower);
+      allow create, update: if request.auth != null && request.auth.uid == follower && follower != owner
+        && request.resource.data.keys().hasOnly(['name', 'at'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.at is number;
+      allow delete: if request.auth != null && (request.auth.uid == owner || request.auth.uid == follower);
+    }
   }
 }

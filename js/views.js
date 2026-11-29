@@ -471,13 +471,13 @@ export function renderRecs() {
     return `<div class="z ${cls}" data-z="${key}">${html}</div>`;
   };
   items.forEach(x => remember({ id: x.id, type: x.k === 'movie' ? 'movie' : 'series', kind: x.k, title: x.t, year: x.y, rec: x }));
-  const lead = items[0];
+  const lead = items[0], by = name ? esc(name) : own ? '' : t('recs.noname');   // автор завжди названий
   app.innerHTML = `
   ${z('banner')}
   <section class="hero recs-hero" data-img>
     ${lead ? `<img class="hero-bg" alt="" src="${backdrop(lead.id)}">` : ''}
-    <div class="hero-in"><span class="kicker">${anti ? t('anti.kicker') : title ? (name ? t('recs.list.by', { name: esc(name) }) : t('recs.list')) : t('recs.kicker')}</span>
-      <h1>${anti ? (name ? t('anti.title.by', { name: esc(name) }) : t('anti.title')) : title ? esc(title) : name ? t('recs.title.by', { name: esc(name) }) : t('recs.title')}</h1>
+    <div class="hero-in"><span class="kicker">${anti ? t('anti.kicker') : title ? (by ? t('recs.list.by', { name: by }) : t('recs.list')) : t('recs.kicker')}</span>
+      <h1>${anti ? (by ? t('anti.title.by', { name: name ? by : cap(by) }) : t('anti.title')) : title ? esc(title) : by ? t('recs.title.by', { name: name ? by : cap(by) }) : t('recs.title')}</h1>
       <p class="hero-plot">${t(own ? 'recs.text.own' : anti ? 'anti.text' : 'recs.text', { n: count('title', items.length) })}</p>
       ${z('keep', 'hero-act')}</div>
   </section>

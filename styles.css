@@ -139,6 +139,7 @@ textarea.inp{display:block; resize:vertical; min-height:76px}
 .options button.zero{opacity:.55} .options button.on small{color:inherit; opacity:.7}
 .selbtn .lead{flex:none; display:inline-flex; align-items:center}
 .selbtn .lead .ic{color:var(--muted)}
+.selbtn small{flex:none; font-size:11.5px; font-weight:800; opacity:.6}
 .selbtn.flt{background:var(--accent-soft); border-color:var(--accent); color:var(--accent)}
 .selbtn.flt .lead .ic,.selbtn.flt .caret{color:var(--accent)}
 /* рядок «Статус / Списки / Скинути»: переноситься, а не скролиться, щоб не обрізати випадайки */
@@ -162,6 +163,7 @@ textarea.inp{display:block; resize:vertical; min-height:76px}
 .hero-plot{color:var(--muted); font-size:15px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; max-width:56ch}
 .hero-prog{display:grid; gap:6px; max-width:420px; font-size:13px; font-weight:700; color:var(--muted)}
 .hero-act{display:flex; flex-wrap:wrap; gap:10px; margin-top:6px}
+.keep-note{flex-basis:100%; max-width:56ch; color:var(--muted); font-size:13.5px} .keep-note a{color:var(--accent); font-weight:700}
 .hero.empty{min-height:360px; align-items:center; background:radial-gradient(900px 400px at 85% 10%,var(--accent-soft),transparent 60%),linear-gradient(120deg,var(--surface),var(--bg2))}
 .bar{display:block; height:6px; border-radius:99px; background:var(--line); position:relative; overflow:hidden}
 .bar::after{content:""; position:absolute; inset:0 auto 0 0; width:var(--w,0%); border-radius:99px; background:linear-gradient(90deg,var(--accent),var(--accent-2)); transition:width .3s}
@@ -255,6 +257,7 @@ a.badge.static:hover{border-color:var(--accent); color:var(--accent)}
 .empty>.ic{width:40px; height:40px; color:var(--faint)}
 .empty b{font-size:20px; font-weight:800; color:var(--text)}
 .empty p{max-width:48ch}
+.fr-steps{display:grid; gap:6px; max-width:48ch; padding-left:22px; text-align:left; color:var(--text)} .fr-steps li::marker{color:var(--accent); font-weight:800}
 
 /* ── статистика ────────────────────────────────────── */
 .tiles{display:grid; grid-template-columns:repeat(4,1fr); gap:16px}
@@ -317,7 +320,7 @@ blockquote{padding:8px 14px; border-left:3px solid var(--accent); border-radius:
 .rst{font-weight:700; color:var(--muted)} .rst.ok{color:var(--green)} .rst.bad{color:var(--amber)}
 .others{display:grid; gap:4px; font-size:13.5px; width:100%} .others .sc{font-weight:800; color:var(--accent)} .others p{overflow-wrap:anywhere}
 .reply-bar{margin-top:20px; max-width:920px} .reply-bar small{margin-left:8px; opacity:.8}
-.who-line{max-width:920px; margin-top:16px; color:var(--muted); font-size:14px} .who-line.bad{color:var(--amber)} .reply-bar .who-line{margin-top:0}
+.who-line{max-width:920px; margin-top:16px; color:var(--muted); font-size:14px} .who-line.bad{color:var(--amber)} .reply-bar .who-line{margin-top:0} .reply-bar .who-box{margin:0 0 12px}
 .who-box{display:flex; gap:14px; align-items:center; max-width:920px; margin-top:16px; padding:14px 18px; border:1px solid var(--amber); border-radius:16px; background:var(--surface)}
 .who-box>div{flex:1; min-width:0} .who-box p{color:var(--muted); font-size:14px}
 .own-banner{display:flex; align-items:center; gap:10px; margin-top:16px; padding:12px 16px; border:1px solid var(--accent); border-radius:14px; background:var(--accent-soft); font-weight:700; font-size:14px}

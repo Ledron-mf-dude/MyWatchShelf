@@ -65,7 +65,6 @@ function stateHtml(id) {
   if (flying(st)) return `<span class="rst">${t(st === 'sending' ? 'reply.st.sending' : 'reply.st.resending')}</span>`;
   if (st === 'saved') return `<span class="rst ok">${t('reply.st.saved')}${rs.shelf.has(id) ? ` · ${t('reply.st.shelf')}` : ''}</span>`;
   if (st === 'failed') return `<span class="rst bad">${t('reply.st.failed')}</span><button class="btn sm" data-act="reply-retry">${t('reply.retry')}</button>`;
-  if (st === 'unsigned') return `<span class="rst bad">${t('reply.st.unsigned')}</span><button class="btn sm" data-act="reply-retry">${t('reply.sign')}</button>`;
   return '';
 }
 // Оцінки інших — лише коли автор відкрив список. Це не обов'язково мої друзі.
@@ -89,7 +88,11 @@ function whoHtml(recs, mode) {
   }
   return `<p class="who-line">${cap(t(recs.open ? 'who.open' : 'who.closed', { owner }))}</p>`;
 }
-function barHtml(recs) {
+// Ім'я просимо один раз для всього списку, а не під кожним тайтлом.
+const nameBox = () => ([...rs.state.values()].includes('unsigned')
+  ? `<div class="who-box" role="status"><div><b>${t('reply.st.unsigned')}</b></div><button class="btn" data-act="reply-retry">${t('reply.sign')}</button></div>` : '');
+const barHtml = recs => nameBox() + sendBar(recs);
+function sendBar(recs) {
   if (rs.failed) return `<p class="who-line bad">${t('reply.load.fail')} <button class="btn sm" data-act="reply-reload">${t('retry')}</button></p>`;
   if (!rs.ready) return `<p class="who-line">${t('reply.loading')}</p>`;
   const n = toSend(recs).length;
@@ -394,10 +397,22 @@ const listOf = recs => (recs.uid ? (recs.title || '').slice(0, 40) : '');   // �
 // Список «не раджу» не запам'ятовуємо: у «Друзях» лише рекомендації, а так тихо
 // запам'ятались би загальні рекомендації, яких людина тут не бачила (у знімка — нічого).
 const mayKeep = recs => !!recs && !recs.anti && !isOwn(recs) && needsKeep(friends.get(friendId(recs)), listOf(recs));
+// Під кнопкою — що вона дає; без входу ще й що друг лишиться лише на цьому пристрої.
 export function keepButton(recs) {
   if (!recs || recs.anti || isOwn(recs)) return '';
-  if (!mayKeep(recs)) return `<button class="btn lg" disabled>${icon('check')}${t('fr.kept.done')}</button>`;
-  return `<button class="btn lg" data-act="friend-keep">${icon('user')}${t('fr.keep')}</button>`;
+  const local = cloud.available && !cloud.user;
+  if (!mayKeep(recs)) return `<button class="btn lg" disabled>${icon('check')}${t('fr.kept.done')}</button>
+    <p class="keep-note">${t('fr.keep.done.hint', { link: `<a href="#/friends">${t('nav.friends')}</a>` })}${local ? ` ${t('fr.kept.local')}` : ''}</p>`;
+  return `<button class="btn lg" data-act="friend-keep">${icon('user')}${t('fr.keep')}</button>
+    <p class="keep-note">${t('fr.keep.hint')}${local ? ` ${t('fr.keep.local')}` : ''}</p>`;
+}
+// Після «Собі у список»: раз за відкриття списку пропонуємо додати автора в друзі
+// (null — нічого пропонувати: уже в друзях, власний чи «не раджу» список, або вже пропонували).
+let offered = null;
+export function keepOffer() {
+  if (!mayKeep(cur) || offered === rs) return null;
+  offered = rs;
+  return { text: t('fr.keep.offer'), label: t('fr.keep'), action: () => friendActions['friend-keep']() };
 }
 
 // У кеші лишаємо рекомендації (і ключі добірок для посилань) лише тих, за ким досі
@@ -445,7 +460,9 @@ export const friendActions = {
     redraw();
     // Кажемо, що саме сталося й де це тепер шукати.
     const who = name || t('fr.unsigned');
-    toast(list ? t('fr.kept.list', { name: who, list }) : t('fr.kept', { name: who }), { label: t('fr.kept.go'), action: () => { location.hash = '#/friends'; } });
+    // Без входу друг лежить лише тут: кажемо про це одразу.
+    const where = cloud.user ? '' : ` ${t(cloud.available ? 'fr.kept.local' : 'fr.kept.device')}`;
+    toast((list ? t('fr.kept.list', { name: who, list }) : t('fr.kept', { name: who })) + where, { label: t('fr.kept.go'), action: () => { location.hash = '#/friends'; } });
   },
 };
 
@@ -652,8 +669,16 @@ export function renderFriends() {
     <span class="grow"></span><button class="btn" data-act="fr-manage">${icon('user')}${t('fr.manage')}</button></header>${visLine()}`;
   if (!tb.rows.length) {
     focusId = '';
+    const nAdded = friends.list().length;
+    // друзі вже є, але спільних тайтлів ще немає — не кажемо «друзів немає»
+    if (nAdded) {
+      app.innerHTML = `${head}<div class="empty">${icon('user')}<b>${t('fr.have.title', { n: nAdded })}</b><p>${t('fr.have.text')}</p>
+        <button class="btn primary" data-act="fr-manage">${icon('user')}${t('fr.manage')}</button></div>`;
+      return;
+    }
     // є чим ділитись — посилання на власні рекомендації копіюємо просто звідси
-    app.innerHTML = `${head}<div class="empty">${icon('user')}<b>${t('fr.empty.title')}</b><p>${t('fr.empty.text')}</p>
+    app.innerHTML = `${head}<div class="empty">${icon('user')}<b>${t('fr.empty.title')}</b>
+      <ol class="fr-steps"><li>${t('fr.step.1')}</li><li>${t('fr.step.2')}</li><li>${t('fr.step.3')}</li></ol><p>${t('fr.empty.text')}</p>
       ${store.list().some(e => e.rec) ? `<button class="btn primary" data-act="sh-copy" data-v="">${icon('link')}${t('fr.empty.copy')}</button>`
         : `<button class="btn primary" data-act="go" data-v="share">${icon('share')}${t('nav.share')}</button>`}</div>`;
     return;

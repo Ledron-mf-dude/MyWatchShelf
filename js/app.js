@@ -11,7 +11,7 @@ import {
   cardActions, buildActions, loadDemo, flushCard, palRetry, closeAsk,
 } from './panel.js';
 import { renderCalendar, pickActions, wrapActions } from './extras.js';
-import { replyActions, friendActions, loadReplyState, leaveReplies, refreshReplies, flushReplies, resendReplies, replayOutbox, takeScore, ownPreview, social, renderFriends } from './friends.js';
+import { replyActions, friendActions, loadReplyState, leaveReplies, refreshReplies, flushReplies, resendReplies, replayOutbox, takeScore, keepOffer, ownPreview, social, renderFriends } from './friends.js';
 import { renderShare, shareActions } from './shared.js';
 import { goneStep } from './social.js';
 
@@ -285,7 +285,11 @@ on({
     // оцінкою (коментар лишається лише на списку друга).
     const s = view.route === 'recs' ? takeScore(x.id) : 0;
     if (!addItem(x, s ? { status: 'done', score: s } : {})) return;
-    toast(s ? t('toast.taken.score', { title: x.title, n: fmtScore(s) }) : t('toast.taken', { title: x.title }));
+    const msg = s ? t('toast.taken.score', { title: x.title, n: fmtScore(s) }) : t('toast.taken', { title: x.title });
+    // На списку друга — раз пропонуємо додати його в друзі, щоб бачити його оцінки в картках.
+    const offer = view.route === 'recs' ? keepOffer() : null;
+    if (offer) toast(`${msg}. ${offer.text}`, { label: offer.label, action: offer.action });
+    else toast(msg);
     if (ui.overlay) closeOverlay();
   },
   'add-as': v => addFromPreview(v, view.route === 'recs' ? takeScore(ui.overlay.id) : 0),

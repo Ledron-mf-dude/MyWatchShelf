@@ -8,9 +8,9 @@ import {
 import { t, tn, getLang } from './i18n.js';
 import * as catalog from './meta.js';
 import { store } from './store.js';
-import { listdefs, defId } from './synced.js';
+import { listdefs, prefs, defId } from './synced.js';
 import {
-  cleanListFilter, isEmptyFilter, listDiff, listMatch, manualPick, tickManual, manualNote, nameTaken, listKey, nameList, listPlan, publicOver, canWrite, PUBLIC_MAX, listHash, antiHash,
+  cleanListFilter, isEmptyFilter, listDiff, listMatch, manualPick, tickManual, manualNote, nameTaken, listKey, nameList, listPlan, publicOver, canWrite, PUBLIC_MAX, listHash, antiHash, listVis, pubItem,
 } from './social.js';
 import { cloud } from './cloud.js';
 import { $, layer, icon, ph, toast, ui, showOverlay, closeOverlay, remember, recall, confirmBox, promptBox } from './ui.js';
@@ -469,6 +469,18 @@ export const palRetry = () => runSearch($('#pal-q')?.value || '');
 // завжди обрізані (sanitize робить trim), а тут пробіл попереду; у посиланні ж — ANTI_KEY.
 export const ANTI_LIST = ' anti';
 export const sharePool = (all, l) => (l === ANTI_LIST ? antiPool(all) : l ? all.filter(e => (e.lists || []).includes(l)) : all.filter(e => e.rec));
+// Чи список особистий: '' — «Раджу», ANTI_LIST — «Не раджу», інакше назва добірки.
+export const listPriv = l => (l === ANTI_LIST ? !!prefs.get('lists')?.antiPriv : l ? !!listdefs.get(defId(l))?.priv : !!prefs.get('lists')?.recPriv);
+const visNow = () => listVis(listdefs.list(), prefs.get('lists'));
+// Перемикач «публічний / особистий» — один клік; помилились — «Повернути».
+// З входом — лише коли сховище вже отримало стан хмари (як і решта записів у нього).
+function setListPriv(l, priv) {
+  const pref = l === ANTI_LIST || !l;
+  if (!canWrite(!!cloud.user, cloud.synced(pref ? 'prefs' : 'listdefs'))) { toast(t('toast.syncing')); return false; }
+  if (pref) prefs.save('lists', { ...(prefs.get('lists') || {}), [l ? 'antiPriv' : 'recPriv']: priv });
+  else listdefs.save(defId(l), { name: l, priv });
+  return true;
+}
 const byScore = (a, b) => (b.score || 0) - (a.score || 0) || a.title.localeCompare(b.title, getLang());
 
 // Умови добірки словами: «Аніме, серіали · від 2024 · моя оцінка 8+».
@@ -503,7 +515,9 @@ export function ensureKey(name) {
 }
 // Посилання на список: живе (з входом) або знімок у самому посиланні.
 export async function shareLink(list = '') {
-  const items = sharePool(store.list(), list).sort(byScore).map(recItem), anti = list === ANTI_LIST;
+  // особистим списком не діляться; у знімок, як і в хмару, іде лише публічний вигляд записів
+  const vis = visNow(), anti = list === ANTI_LIST;
+  const items = listPriv(list) ? [] : sharePool(store.list(), list).sort(byScore).map(e => pubItem(e, vis)).filter(Boolean);
   if (!items.length) return null;
   const base = location.origin + location.pathname;
   let link, live = false;
@@ -520,8 +534,9 @@ export async function shareLink(list = '') {
 }
 export async function openShare(list = '') {
   const all = store.list(), names = listNames(all);
-  const pool = l => sharePool(all, l);
-  if (!list && !pool('').length) list = names[0] || (pool(ANTI_LIST).length ? ANTI_LIST : '');
+  const pool = l => (listPriv(l) ? [] : sharePool(all, l));   // особисті в діалозі поширення не показуємо
+  if (listPriv(list)) return toast(t('list.private.hint'), { ms: 4200 });
+  if (!list && !pool('').length) list = names.find(l => pool(l).length) || (pool(ANTI_LIST).length ? ANTI_LIST : '');
   const sl = await shareLink(list);
   if (!sl) return toast(t('share.none'), { ms: 4200 });
   // anti — автоматичний список «не раджу»: як загальні рекомендації, без редагування
@@ -529,7 +544,7 @@ export async function openShare(list = '') {
   const { link, live, items } = sl, cond = coll ? condDef(list) : null;
   const tab = (l, label, n) => `<button class="chip ${l === list ? 'on' : ''}" data-act="share-list" data-v="${esc(l)}" aria-pressed="${l === list}">${icon(l === ANTI_LIST ? 'ban' : l ? 'folder' : 'starFill')}${esc(label)}<small>${n}</small></button>`;
   const tabs = [pool('').length ? tab('', t('share.title'), pool('').length) : '', pool(ANTI_LIST).length ? tab(ANTI_LIST, t('anti.title.my'), pool(ANTI_LIST).length) : '',
-    ...names.map(l => tab(l, l, pool(l).length))].filter(Boolean);
+    ...names.filter(l => pool(l).length).map(l => tab(l, l, pool(l).length))].filter(Boolean);
   showOverlay({ type: 'share', link, list }, `
     <div class="palette narrow" role="dialog" aria-label="${t('menu.share')}">
       <div class="pal-head"><h2>${anti ? t('anti.title.my') : list ? esc(list) : t('share.title')} <small>${items.length}</small></h2><button class="rb" data-act="close" aria-label="${t('close')}">${icon('close')}</button></div>
@@ -789,7 +804,17 @@ async function rebuild(name) {
   toast(t('rebuild.done', { a: d.add.length, d: d.drop.length }));
 }
 
+// Кнопка-перемикач видимості списку: глобус — публічний, замок — особистий.
+export const visChip = l => {
+  const priv = listPriv(l);
+  return `<button class="chip vis ${priv ? 'priv' : ''}" data-act="list-vis" data-v="${esc(l)}" aria-pressed="${priv}" title="${t(priv ? 'list.private.title' : 'list.public.title')}">${icon(priv ? 'lock' : 'globe')}${t(priv ? 'list.private' : 'list.public')}</button>`;
+};
 export const buildActions = {
+  'list-vis': v => {
+    const priv = !listPriv(v);
+    if (!setListPriv(v, priv)) return;
+    toast(t(priv ? 'list.now.private' : 'list.now.public'), { label: t('restore'), action: () => setListPriv(v, !priv) });
+  },
   'list-build': () => openBuild(), 'list-edit': v => openBuild(v), 'build-set': buildSet, 'build-tick': buildTick, 'build-save': buildSave, 'list-rebuild': rebuild,
 };
 

@@ -238,6 +238,8 @@ a.badge.static:hover{border-color:var(--accent); color:var(--accent)}
 .chip:hover{color:var(--text); border-color:var(--faint)}
 .chip.on{background:var(--accent-soft); border-color:var(--accent); color:var(--accent)}
 .chip.rec .ic{width:14px; height:14px; color:var(--amber)}
+.chip.vis{height:28px; padding:0 10px; font-size:12.5px} .chip.vis.priv{color:var(--amber); border-color:var(--amber)}
+.sh-priv{display:flex; align-items:center; gap:6px} .sh-priv .ic{width:14px; height:14px; flex:none}
 .chip.reset{border-style:dashed} .chip.reset .ic{width:14px; height:14px}
 .grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(164px,1fr)); gap:26px 18px; padding-top:18px}
 .list{padding-top:10px}

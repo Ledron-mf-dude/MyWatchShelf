@@ -1,6 +1,6 @@
 // Чиста логіка друзів і добірок за фільтром: без DOM і localStorage, тож
 // працює й під Node. synced.js бере звідси очищення записів.
-import { KIND_IDS, STATUS_IDS, filterSort, isId, str, half, cleanRecs, ANTI_KEY } from './logic.js';
+import { KIND_IDS, STATUS_IDS, filterSort, isId, str, half, cleanRecs, recItem, ANTI_KEY } from './logic.js';
 
 export const PUBLIC_MAX = 500, LISTS_MAX = 8, FRIENDS_MAX = 100;
 
@@ -76,7 +76,26 @@ export const listKey = (bytes = crypto.getRandomValues(new Uint8Array(10))) => A
 const isKey = v => typeof v === 'string' && /^[a-z0-9]{6,16}$/.test(v) && !(v in Object.prototype);
 // Мапа «ключ → назва» для публічного документа: лише добірки, що ще існують.
 export const colsOf = (defs, names) =>
-  Object.fromEntries(defs.filter(d => isKey(d.key) && names.includes(d.name)).slice(0, 60).map(d => [d.key, d.name]));
+  Object.fromEntries(defs.filter(d => isKey(d.key) && !d.priv && names.includes(d.name)).slice(0, 60).map(d => [d.key, d.name]));
+
+// ── публічні й особисті списки ────────────────────────────────────
+// Список публічний, доки його не зробили особистим: добірка — полем priv у своєму
+// записі listdefs, автоматичні «Раджу» й «Не раджу» — записом 'lists' у prefs.
+// vis — що з цього особисте: { recPriv, antiPriv, priv: Set назв добірок }.
+export const listVis = (defs, pref) => ({
+  recPriv: !!pref?.recPriv, antiPriv: !!pref?.antiPriv,
+  priv: new Set((defs || []).filter(d => d.priv).map(d => d.name)),
+});
+// Публічний вигляд запису або null, коли показувати нічого. Особисте не виходить
+// назовні нічим: ні тайтлом, ні назвою добірки, ні позначкою з особистого списку.
+export function pubItem(e, vis) {
+  const rec = !!e.rec && !vis.recPriv, anti = !!e.anti && !e.rec && !vis.antiPriv;
+  const lists = (e.lists || []).filter(n => !vis.priv.has(n));
+  return rec || anti || lists.length ? recItem({ ...e, rec, anti, lists }) : null;
+}
+// Чи можна оновлювати публічний документ: з входом — лише коли налаштування й добірки
+// вже приїхали з хмари. Пристрій зі старою копією не знає, що список зробили особистим.
+export const publishReady = (signedIn, prefsSynced, listdefsSynced) => !signedIn || (!!prefsSynced && !!listdefsSynced);
 
 // «А, Б, В +2» — назви в підтвердженні й повідомленнях.
 export const nameList = (titles, max = 6) =>
@@ -116,6 +135,7 @@ export function cleanListDef(r) {
   return {
     id: r.id, name, f: cleanListFilter(r.f), updated: Number.isFinite(r.updated) ? r.updated : 0,
     ...(isKey(r.key) ? { key: r.key } : {}), ...(plus.length ? { plus } : {}), ...(minus.length ? { minus } : {}),
+    ...(r.priv === true ? { priv: true } : {}),
   };
 }
 
@@ -242,6 +262,8 @@ export const ownView = ({ uid, meUid, me, items, shelfIds }) => {
 export function cleanPrefs(r, now = Date.now()) {
   const updated = Number.isFinite(r?.updated) ? r.updated : 0;
   if (r?.id === 'seen') return { id: 'seen', seenAt: stamp(r.seenAt, now), updated };
+  // 'lists' — чи особисті автоматичні списки «Раджу» й «Не раджу».
+  if (r?.id === 'lists') return { id: 'lists', recPriv: r.recPriv === true, antiPriv: r.antiPriv === true, updated };
   // 'profile' — ім'я людини: частина акаунта, а не пристрою.
   if (r?.id === 'profile') return { id: 'profile', name: str(r.name, 200).trim().slice(0, 80), updated };
   if (r?.id !== 'social') return null;

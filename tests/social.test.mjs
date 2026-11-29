@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeSynced, defId } from '../js/synced.js';
+import * as social from '../js/social.js';
 import { sanitize, filterSort } from '../js/logic.js';
-import { cleanListFilter, isEmptyFilter, listDiff, publicOver, cleanListDef, cleanReply, cleanFriend, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, SKEW, replyItem, replyMode, shelfScores, returnHash, cleanPrefs, isUid, replyPatch, replyWrite, recsMissing, publishOpen, recsFor, needsKeep, addList, seenAtOf, canWrite, sendList, scoreLines, cleanReplyMem, openNotice, ownView, defaultName, nameStep } from '../js/social.js';
+import { cleanListFilter, isEmptyFilter, listDiff, publicOver, cleanListDef, cleanReply, cleanFriend, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, SKEW, replyItem, replyMode, shelfScores, returnHash, cleanPrefs, isUid, replyPatch, replyWrite, recsMissing, publishOpen, recsFor, needsKeep, addList, seenAtOf, canWrite, sendList, scoreLines, cleanReplyMem, openNotice, ownView, defaultName, nameStep, listVis, pubItem, publishReady } from '../js/social.js';
 
 test('synced: свіжіше перемагає, видалене лишається міткою', () => {
   const s = makeSynced('t1', r => (typeof r?.id === 'string' ? r : null));
@@ -935,4 +936,30 @@ test('nameStep: що робити з ім’ям після входу', () => {
   assert.deepEqual(nameStep({ ...base, fresh: true }), { do: 'ask', name: 'dana' });
   assert.deepEqual(nameStep(base), { do: 'fill', name: 'dana' });
   assert.deepEqual(nameStep({ ...base, email: '' }), { do: 'fill', name: 'user' });
+});
+
+test('особисті списки: pubItem не випускає назовні нічого особистого', () => {
+  const e = (o = {}) => ({ id: 'tt1234567', kind: 'series', title: 'T', year: '2020', score: 8, recNote: '', status: 'done', lists: [], ...o });
+  const vis = (o = {}) => listVis([{ name: 'A', priv: true }, { name: 'B' }], o);
+  assert.equal(pubItem(e({ rec: true }), vis({ recPriv: true })), null);
+  assert.deepEqual(pubItem(e({ rec: true }), vis()).p, undefined);
+  const mixed = pubItem(e({ rec: true, lists: ['B'] }), vis({ recPriv: true }));
+  assert.equal(mixed.p, 0);
+  assert.deepEqual(mixed.l, ['B']);
+  assert.deepEqual(pubItem(e({ lists: ['A', 'B'] }), vis()).l, ['B']);
+  assert.equal(pubItem(e({ lists: ['A'] }), vis()), null);
+  assert.equal(pubItem(e({ anti: true }), vis({ antiPriv: true })), null);
+  assert.equal(pubItem(e({ anti: true, lists: ['B'] }), vis({ antiPriv: true })).a, undefined);
+  assert.equal(pubItem(e({ anti: true }), vis()).a, 1);
+  assert.equal(pubItem(e(), vis()), null);
+});
+test('особисті списки: очищення записів, ключі посилань і готовність до публікації', () => {
+  assert.equal(cleanListDef({ id: defId('A'), name: 'A', priv: true }).priv, true);
+  assert.equal('priv' in cleanListDef({ id: defId('A'), name: 'A', priv: 'так' }), false);
+  assert.deepEqual(cleanPrefs({ id: 'lists', recPriv: true, antiPriv: 1, updated: 3 }), { id: 'lists', recPriv: true, antiPriv: false, updated: 3 });
+  assert.deepEqual(social.colsOf([{ name: 'A', key: 'aaaaaa', priv: true }, { name: 'B', key: 'bbbbbb' }], ['A', 'B']), { bbbbbb: 'B' });
+  assert.equal(publishReady(true, true, false), false);
+  assert.equal(publishReady(true, false, true), false);
+  assert.equal(publishReady(true, true, true), true);
+  assert.equal(publishReady(false, false, false), true);
 });

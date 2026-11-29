@@ -10,6 +10,7 @@ import * as catalog from './meta.js';
 import { store } from './store.js';
 import { cloud } from './cloud.js';
 import { replyParts } from './friends.js';
+import { visChip, listPriv, ANTI_LIST } from './panel.js';
 import { $, app, icon, ph, remember, dropdown, selects } from './ui.js';
 
 const S = store.settings;
@@ -230,8 +231,10 @@ export function updateLibrary() {
   const shelfDd = dropdown('lib-shelf', shelf, [['', t('all.lists'), sh.all, icon('folder')],
     ['m:rec', t('mark.rec'), sh.rec, icon('starFill')],
     ...(showAnti ? [['m:anti', t('mark.anti'), sh.anti, icon('ban')]] : []),
-    ...names.map(l => ['l:' + l, l, sh.lists[l] || 0, icon('folder')])], 'folder', t('lists.aria'), true);
-  $('#lib-status').innerHTML = statusDd + shelfDd
+    ...names.map(l => ['l:' + l, l, sh.lists[l] || 0, icon(listPriv(l) ? 'lock' : 'folder')])], 'folder', t('lists.aria'), true);
+  // вибрано список — поруч його перемикач «публічний / особистий»
+  const visOf = f.mark === 'rec' ? '' : f.mark === 'anti' ? ANTI_LIST : f.list;
+  $('#lib-status').innerHTML = statusDd + shelfDd + (f.mark || f.list ? visChip(visOf) : '')
     + (f.q || f.kind !== 'all' || f.status !== 'all' || f.genres.length || f.list || f.mark || f.from || f.to || f.min || f.mine ? `<button class="chip reset" data-act="reset-filters">${icon('close')}${t('reset.filters')}</button>` : '');
   const genres = insights(all).genres;
   $('#lib-gcount').textContent = f.genres.length || '';

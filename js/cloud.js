@@ -7,8 +7,8 @@
 import { FIREBASE, GOOGLE_CLIENT_ID, SITE_URL } from './config.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
-import { recItem, cleanRecs, listNames } from './logic.js';
-import { cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf } from './social.js';
+import { cleanRecs, listNames } from './logic.js';
+import { cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
 import { t, getLang } from './i18n.js';
 
 const V = '10.14.1', CDN = `https://www.gstatic.com/firebasejs/${V}/`;
@@ -224,7 +224,7 @@ function onUser(c, u) {
       }
       done.add(name);
       // Локальне могло збігтися з хмарою (onChange мовчить) — а доти список ішов закритим.
-      if (name === 'prefs') schedulePublish();
+      if (name === 'prefs' || name === 'listdefs') schedulePublish();
       subs.forEach(fn => fn());   // стан той самий, але cloud.synced(name) тепер true
     }, err => console.warn('синхронізація', name, err)));
   }
@@ -271,9 +271,11 @@ function setName(name) {
 
 function recsPayload() {
   // у публічний документ ідуть рекомендації, «не раджу» й усе, що в добірках
+  // Особисті списки (listVis) назовні не йдуть: ні тайтлами, ні назвами, ні позначками.
+  const vis = listVis(listdefs.list(), prefs.get('lists'));
   const items = store.list().filter(e => e.rec || e.anti || e.lists?.length)
     .sort((a, b) => (b.score || 0) - (a.score || 0) || a.title.localeCompare(b.title, getLang()))
-    .map(recItem);
+    .map(e => pubItem(e, vis)).filter(Boolean);
   // Ім'я людина вказує під час входу (типово — частина пошти до «@») і може змінити
   // в меню; повне ім'я з Google-акаунта в публічний документ не потрапляє.
   const payload = { name: store.settings.name || '', items };
@@ -296,6 +298,8 @@ function schedulePublish() {
 async function publishNow() {
   if (!cloud.user) return false;
   clearTimeout(pubTimer);
+  // Доки добірки й налаштування не приїхали з хмари, не знаємо, що тут особисте.
+  if (!publishReady(true, cloud.synced('prefs'), cloud.synced('listdefs'))) return false;
   const payload = recsPayload(), sig = JSON.stringify(payload);
   if (sig === lastPub) return true;
   // Публічний документ з'являється лише тоді, коли людина сама щось

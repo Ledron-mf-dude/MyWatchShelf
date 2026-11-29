@@ -81,6 +81,7 @@ const D = {
   'sort.updated': ['Recently updated', 'Нещодавно змінені'], 'sort.added': ['Recently added', 'Нещодавно додані'], 'sort.score': ['My score', 'Моя оцінка'],
   'sort.imdb': ['IMDb rating', 'Оцінка IMDb'], 'sort.progress': ['Progress', 'Прогрес'], 'sort.title': ['Title', 'Назва'], 'sort.year': ['Year', 'Рік'],
   'reset.filters': ['Reset filters', 'Скинути фільтри'],
+  'all.lists': ['All lists', 'Усі списки'], 'status': ['Status', 'Статус'], 'lists.aria': ['Lists and marks', 'Списки й позначки'],
   'genres.empty': ['Genres appear once your list has at least one title.', 'Жанри зʼявляться, коли у списку буде хоч один запис.'],
   'genres.loading': ['Genres are still loading.', 'Жанри ще підтягуються.'],
   'n.of.m': ['{a} of {b}', '{a} з {b}'],

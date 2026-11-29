@@ -133,6 +133,18 @@ textarea.inp{display:block; resize:vertical; min-height:76px}
 .options button:hover,.options button:focus-visible{background:var(--surface2); color:var(--text); outline:0}
 .options button.on{color:var(--accent); background:var(--accent-soft)}
 .options button .ic{width:16px; height:16px}
+.options .ot{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis}
+.options .lead{display:inline-flex; align-items:center; margin-right:-8px}
+.options small{font-size:11.5px; font-weight:800; color:var(--faint)}
+.options button.zero{opacity:.55} .options button.on small{color:inherit; opacity:.7}
+.selbtn .lead{flex:none; display:inline-flex; align-items:center}
+.selbtn .lead .ic{color:var(--muted)}
+.selbtn.flt{background:var(--accent-soft); border-color:var(--accent); color:var(--accent)}
+.selbtn.flt .lead .ic,.selbtn.flt .caret{color:var(--accent)}
+/* рядок «Статус / Списки / Скинути»: переноситься, а не скролиться, щоб не обрізати випадайки */
+.shelf-row{display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 0 4px}
+.shelf-row .pop.options{left:0; right:auto; max-width:min(320px,calc(100vw - 32px)); max-height:min(360px,56vh)}
+.shelf-row .selbtn span:not(.lead){max-width:200px; overflow:hidden; text-overflow:ellipsis}
 #lib-genres{display:flex; flex-wrap:wrap; gap:6px; width:340px; max-width:86vw; padding:12px}
 
 /* ── герой ─────────────────────────────────────────── */
@@ -518,6 +530,11 @@ button.more .ic{width:16px; height:16px}
   .card-foot.fwrap .muted{flex-basis:100%} .card-foot.fwrap .grow{display:none} .card-foot.fwrap .btn{flex:1}
   /* шапка з розмиттям сама стає «вікном» для position:fixed, тож меню лишаємо звичайним випадним */
   .pop.menu{right:0; width:min(320px,calc(100vw - 24px)); max-height:calc(100vh - 170px); overflow-y:auto}
+  .shelf-row{margin:0}
+  .shelf-row .sel{flex:1 1 40%; min-width:0} .shelf-row .selbtn{width:100%; min-height:44px}
+  .shelf-row .chip.reset{height:44px}
+  .shelf-row .pop.options{position:fixed; left:12px; right:12px; max-width:none}
+  .shelf-row .options button{min-height:44px}
   #lib-genres{position:fixed; left:12px; right:12px; top:auto; bottom:calc(84px + env(safe-area-inset-bottom)); width:auto; max-width:none; max-height:50vh; overflow:auto}
 }
 @media (prefers-reduced-motion:reduce){ *{animation:none !important; transition:none !important; scroll-behavior:auto !important} }

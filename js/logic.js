@@ -198,6 +198,8 @@ export function filterSort(list, f, sort, dir) {
     if (f.kinds?.length && !f.kinds.includes(e.kind)) return false;
     if (f.genres?.length && !f.genres.some(g => (e.meta?.genres || []).includes(g))) return false;
     if (f.list && !(e.lists || []).includes(f.list)) return false;
+    if (f.mark === 'rec' && !e.rec) return false;
+    if (f.mark === 'anti' && !e.anti) return false;
     if (f.rec === true && !e.rec) return false;   // умова добірки «лише з позначкою „раджу“»
     if (f.status === 'rec') { if (!e.rec) return false; }
     else if (f.status && f.status !== 'all' && e.status !== f.status) return false;
@@ -219,6 +221,28 @@ export function filterSort(list, f, sort, dir) {
   if (sort === 'title') out.sort((a, b) => a.title.localeCompare(b.title, getLang()) * dir);
   else if (key) out.sort((a, b) => (key(a) - key(b)) * dir || a.title.localeCompare(b.title, getLang()));
   return out;
+}
+
+// Лічильники біля фільтрів: кожна група рахується при решті фільтрів, без власного
+export function facetCounts(list, f) {
+  const base = over => filterSort(list, { ...f, ...over }, '', 1);
+  const count = (items, ids, key) => Object.fromEntries(ids.map(id => [id, items.filter(e => e[key] === id).length]));
+  const byKind = base({ kind: 'all' }), byStatus = base({ status: 'all' });
+  const byShelf = base({ mark: '', list: '' }), byGenre = base({ genres: [] });
+  const tally = (items, pick) => {
+    const m = {};
+    for (const e of items) for (const k of pick(e)) m[k] = (m[k] || 0) + 1;
+    return m;
+  };
+  return {
+    kind: { all: byKind.length, ...count(byKind, KIND_IDS, 'kind') },
+    status: { all: byStatus.length, ...count(byStatus, STATUS_IDS, 'status') },
+    shelf: {
+      all: byShelf.length, rec: byShelf.filter(e => e.rec).length, anti: byShelf.filter(e => e.anti).length,
+      lists: tally(byShelf, e => e.lists || []),
+    },
+    genres: tally(byGenre, e => e.meta?.genres || []),
+  };
 }
 
 export function stats(list) {

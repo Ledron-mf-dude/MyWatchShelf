@@ -241,7 +241,6 @@ on({
   },
   'sel-pick': (v, el) => { selects[el.closest('.sel').dataset.sel]?.(v); },
   'share-list': v => openShare(v),
-  'list-filter': v => { view.f.list = view.f.list === v ? '' : v; updateLibrary(); },
   close: closeAsk,
   add: openPalette,
   menu: () => toggleMenu(),
@@ -293,10 +292,9 @@ on({
   rail: (v, el) => { const tr = $('.rail-track', el.closest('.rail')); tr.scrollBy({ left: +v * tr.clientWidth * 0.85, behavior: 'smooth' }); },
   // бібліотека
   kind: v => { view.f.kind = v; updateLibrary(); },
-  status: v => { view.f.status = v; updateLibrary(); },
   genre: v => { const g = view.f.genres, i = g.indexOf(v); if (i < 0) g.push(v); else g.splice(i, 1); updateLibrary(); return 'keep'; },
   'genres-toggle': () => { const p = $('#lib-genres'); p.hidden = !p.hidden; return 'keep'; },
-  'reset-filters': () => { Object.assign(view.f, { q: '', kind: 'all', status: 'all', genres: [], list: '', from: '', to: '', min: '', mine: '' }); if ($('#lib-list')) renderLibrary(); },
+  'reset-filters': () => { Object.assign(view.f, { q: '', kind: 'all', status: 'all', genres: [], list: '', mark: '', from: '', to: '', min: '', mine: '' }); if ($('#lib-list')) renderLibrary(); },
   dir: () => { store.setSetting('dir', -S.dir); updateLibrary(); },
   view: () => { store.setSetting('view', S.view === 'grid' ? 'list' : 'grid'); updateLibrary(); },
   // каталог

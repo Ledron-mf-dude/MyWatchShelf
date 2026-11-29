@@ -2,6 +2,7 @@
 import {
   STATUS_IDS, KIND_IDS, CATALOG_GENRES, statusLabel, kindLabel, esc, safeUrl, backdrop, fmtRating, fmtScore, fmtRuntime,
   genreName, yearRange, progressText, progressPct, filterSort, insights, episodesWatched, episodesTotal, listNames,
+  facetCounts,
 } from './logic.js';
 import { ensureSchedules, agendaStrip, taste, tasteBadge } from './extras.js';
 import { t, tn } from './i18n.js';
@@ -14,7 +15,7 @@ import { $, app, icon, ph, remember, dropdown, selects } from './ui.js';
 const S = store.settings;
 export const view = {
   route: 'home',
-  f: { q: '', kind: 'all', status: 'all', genres: [], list: '', from: '', to: '', min: '', mine: '' },
+  f: { q: '', kind: 'all', status: 'all', genres: [], list: '', mark: '', from: '', to: '', min: '', mine: '' },
   disc: { type: 'series', genre: '', from: '', to: '', min: '', sort: 'pop', items: [], feeds: [], pool: null, live: false, loading: false, more: true, error: '', key: '' },
   recs: null,   // відкритий чужий список; fail — чому він не відкрився ({ kind, name, uid })
   fail: null,
@@ -203,30 +204,39 @@ export function renderLibrary() {
     <button class="rb" data-act="dir" id="lib-dir" title="${t('sort.dir')}" aria-label="${t('sort.dir')}"></button>
     <button class="rb" data-act="view" id="lib-view" title="${t('view.toggle')}" aria-label="${t('view.toggle')}"></button>
   </div>
-  <div class="chips" id="lib-status"></div>
+  <div class="shelf-row" id="lib-status"></div>
   <div id="lib-list"></div>`;
   $('#lib-q').value = view.f.q;
   $('#lib-q').addEventListener('input', e => { view.f.q = e.target.value; updateLibrary(); });
   selects['lib-sort'] = v => { store.setSetting('sort', v); renderLibrary(); };
   for (const k of ['from', 'to', 'min', 'mine']) selects['lib-' + k] = v => { f[k] = v; renderLibrary(); };
+  selects['lib-status-dd'] = v => { f.status = v; updateLibrary(); };
+  selects['lib-shelf'] = v => { f.mark = v.startsWith('m:') ? v.slice(2) : ''; f.list = v.startsWith('l:') ? v.slice(2) : ''; updateLibrary(); };
   updateLibrary();
 }
 export function updateLibrary() {
   if (!$('#lib-list')) return;
-  const all = store.list(), f = view.f;
-  const n = fn => all.filter(fn).length;
+  const all = store.list(), f = view.f, names = listNames(all);
+  if (f.list && !names.includes(f.list)) f.list = '';   // список зник (останній запис прибрали) — не фільтруємо невидимим
+  const fc = facetCounts(all, f);
   const seg = (v, l, c) => `<button class="${f.kind === v ? 'on' : ''}" data-act="kind" data-v="${v}" role="tab" aria-selected="${f.kind === v}">${l}<small>${c}</small></button>`;
-  $('#lib-kind').innerHTML = seg('all', t('all.kinds'), all.length) + KIND_IDS.map(k => seg(k, t('kinds.' + k), n(e => e.kind === k))).join('');
-  const chip = (v, l, c, cls = '') => `<button class="chip ${cls} ${f.status === v ? 'on' : ''}" data-act="status" data-v="${v}" aria-pressed="${f.status === v}">${l}<small>${c}</small></button>`;
-  $('#lib-status').innerHTML = chip('all', t('all.statuses'), all.length)
-    + STATUS_IDS.map(v => chip(v, `<i class="dot st-${v}"></i>${statusLabel(v)}`, n(e => e.status === v))).join('')
-    + chip('rec', `${icon('starFill')}${t('badge.rec')}`, n(e => e.rec), 'rec')
-    + listNames(all).map(l => `<button class="chip ${f.list === l ? 'on' : ''}" data-act="list-filter" data-v="${esc(l)}" aria-pressed="${f.list === l}">${icon('folder')}${esc(l)}<small>${n(e => (e.lists || []).includes(l))}</small></button>`).join('')
-    + (f.q || f.kind !== 'all' || f.status !== 'all' || f.genres.length || f.list || f.from || f.to || f.min || f.mine ? `<button class="chip reset" data-act="reset-filters">${icon('close')}${t('reset.filters')}</button>` : '');
+  $('#lib-kind').innerHTML = seg('all', t('all.kinds'), fc.kind.all) + KIND_IDS.map(k => seg(k, t('kinds.' + k), fc.kind[k])).join('');
+  // «Статус» і «Списки» малюємо тут, а не в renderLibrary: числа міняються разом із пошуком.
+  // Значення «Списків» кодуємо з префіксом, щоб назва списку не збіглась із позначкою.
+  const sh = fc.shelf, shelf = f.mark ? 'm:' + f.mark : f.list ? 'l:' + f.list : '';
+  const showAnti = f.mark === 'anti' || all.some(e => e.anti);
+  const statusDd = dropdown('lib-status-dd', f.status, [['all', t('all.statuses'), fc.status.all, icon('filter')],
+    ...STATUS_IDS.map(v => [v, statusLabel(v), fc.status[v], `<i class="dot st-${v}"></i>`])], 'filter', t('status'), true);
+  const shelfDd = dropdown('lib-shelf', shelf, [['', t('all.lists'), sh.all, icon('folder')],
+    ['m:rec', t('mark.rec'), sh.rec, icon('starFill')],
+    ...(showAnti ? [['m:anti', t('mark.anti'), sh.anti, icon('ban')]] : []),
+    ...names.map(l => ['l:' + l, l, sh.lists[l] || 0, icon('folder')])], 'folder', t('lists.aria'), true);
+  $('#lib-status').innerHTML = statusDd + shelfDd
+    + (f.q || f.kind !== 'all' || f.status !== 'all' || f.genres.length || f.list || f.mark || f.from || f.to || f.min || f.mine ? `<button class="chip reset" data-act="reset-filters">${icon('close')}${t('reset.filters')}</button>` : '');
   const genres = insights(all).genres;
   $('#lib-gcount').textContent = f.genres.length || '';
   $('#lib-genres').innerHTML = genres.length
-    ? genres.map(([g, c]) => `<button class="chip ${f.genres.includes(g) ? 'on' : ''}" data-act="genre" data-v="${esc(g)}">${esc(genreName(g))}<small>${c}</small></button>`).join('')
+    ? genres.map(([g]) => `<button class="chip ${f.genres.includes(g) ? 'on' : ''}" data-act="genre" data-v="${esc(g)}">${esc(genreName(g))}<small>${fc.genres[g] || 0}</small></button>`).join('')
     : `<p class="muted">${t('genres.empty')}</p>`;
   $('#lib-dir').innerHTML = icon(S.dir < 0 ? 'sortDown' : 'sortUp');
   $('#lib-view').innerHTML = icon(S.view === 'grid' ? 'list' : 'grid');

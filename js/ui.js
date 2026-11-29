@@ -67,15 +67,20 @@ document.addEventListener('error', e => {
 // ── власний випадаючий список ─────────────────────────────────────
 // Системний <select> не оформлюється — малюємо свій: кнопка зі значенням
 // і список варіантів. options: [[значення, підпис], …]. Що робити з
-// вибором, каже таблиця selects (за id).
+// вибором, каже таблиця selects (за id). Елемент може мати ще число [3] (праворуч у
+// пункті; 0 — приглушено) і довірену розмітку [4] (крапка/іконка замість ic).
+// flt — кнопка світиться як увімкнений фільтр, коли обрано не перший варіант.
 export const selects = {};
-export function dropdown(id, value, options, ic, aria) {
+export function dropdown(id, value, options, ic, aria, flt = false) {
   const is = v => String(v) === String(value);
   const cur = options.find(o => is(o[0])) || options[0];
+  const lead = o => o[3] ? `<span class="lead">${o[3]}</span>` : '';
   return `<div class="dd sel" data-sel="${id}">
-    <button class="field selbtn" data-act="sel-toggle" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(aria)}: ${esc(cur[1])}">${icon(ic)}<span>${esc(cur[1])}</span>${icon('chevD', 'caret')}</button>
-    <div class="pop options" role="listbox" aria-label="${esc(aria)}" hidden>${options.map(([v, l]) =>
-      `<button role="option" aria-selected="${is(v)}" class="${is(v) ? 'on' : ''}" data-act="sel-pick" data-v="${esc(v)}"><span>${esc(l)}</span>${is(v) ? icon('check') : ''}</button>`).join('')}</div>
+    <button class="field selbtn${flt && cur !== options[0] ? ' flt' : ''}" data-act="sel-toggle" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(aria)}: ${esc(cur[1])}">${cur[3] ? lead(cur) : icon(ic)}<span>${esc(cur[1])}</span>${icon('chevD', 'caret')}</button>
+    <div class="pop options" role="listbox" aria-label="${esc(aria)}" hidden>${options.map(o => {
+      const [v, l, c] = o;
+      return `<button role="option" aria-selected="${is(v)}" class="${is(v) ? 'on' : ''}${c === 0 && !is(v) ? ' zero' : ''}" data-act="sel-pick" data-v="${esc(v)}">${lead(o)}<span class="ot">${esc(l)}</span>${c !== undefined ? `<small>${c}</small>` : ''}${is(v) ? icon('check') : ''}</button>`;
+    }).join('')}</div>
   </div>`;
 }
 

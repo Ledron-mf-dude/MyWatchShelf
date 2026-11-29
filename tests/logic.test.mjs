@@ -6,7 +6,7 @@ import {
   filterSort, encodeRecs, decodeRecs, cleanRecs, fmtRating, statusLabel, kindLabel,
   episodesWatched, episodesTotal, progressPct, minutesWatched, insights, fmtRuntime, genreName,
   agenda, dayDiff, tasteMatch, matchTag, pickCandidates, listNames, recItem, listView, recsHash,
-  markPatch, markOf, antiPool, ANTI_KEY,
+  markPatch, markOf, antiPool, ANTI_KEY, facetCounts,
 } from '../js/logic.js';
 import { setLang, getLang, t, tn, defaultLang } from '../js/i18n.js';
 
@@ -122,6 +122,57 @@ test('фільтр і сортування', () => {
   assert.deepEqual(filterSort(scored, { mine: 'none' }, 'title', 1).map(e => e.id), ['tt3']);
   assert.deepEqual(filterSort(list, { kind: 'all', status: 'all' }, 'title', 1).map(e => e.id), ['tt2', 'tt1']);
   assert.deepEqual(filterSort(list, { q: 'фільм' }, 'updated', -1).map(e => e.id), ['tt2']);
+});
+
+test('filterSort: позначка mark', () => {
+  const list = [{ id: 'a', title: 'А', rec: true }, { id: 'b', title: 'Б', anti: true }, { id: 'c', title: 'В' }];
+  const ids = f => filterSort(list, f, 'title', 1).map(e => e.id);
+  assert.deepEqual(ids({ mark: 'rec' }), ['a']);
+  assert.deepEqual(ids({ mark: 'anti' }), ['b']);
+  assert.deepEqual(ids({ mark: '' }), ['a', 'b', 'c']);
+  assert.deepEqual(ids({}), ['a', 'b', 'c']);
+});
+
+const facetSet = [
+  { id: '1', title: 'Альфа', kind: 'anime', status: 'done', rec: true, lists: ['L1'], meta: { genres: ['Drama', 'Action'] } },
+  { id: '2', title: 'Бета', kind: 'anime', status: 'done', anti: true, lists: ['L1', 'L2'], meta: { genres: ['Drama'] } },
+  { id: '3', title: 'Гама', kind: 'anime', status: 'watching', rec: true, lists: ['L2'], meta: { genres: ['Action'] } },
+  { id: '4', title: 'Дельта', kind: 'movie', status: 'done', lists: ['L1'], meta: { genres: ['Comedy'] } },
+];
+
+test('facetCounts: kind і status рахуються без власного фільтра', () => {
+  const c = facetCounts(facetSet, { kind: 'anime', status: 'done' });
+  assert.equal(c.status.all, 3);
+  assert.equal(c.status.done, 2);
+  assert.equal(c.status.watching, 1);
+  assert.equal(c.kind.all, 3);
+  assert.equal(c.kind.anime, 2);
+  assert.equal(c.kind.movie, 1);
+  assert.equal(c.kind.series, 0);
+});
+
+test('facetCounts: полиця враховує kind/status, але не list/mark', () => {
+  const c = facetCounts(facetSet, { kind: 'anime', status: 'done', list: 'L2', mark: 'rec' });
+  assert.equal(c.shelf.all, 2);
+  assert.equal(c.shelf.rec, 1);
+  assert.equal(c.shelf.anti, 1);
+  assert.deepEqual(c.shelf.lists, { L1: 2, L2: 1 });
+});
+
+test('facetCounts: жанри не залежать від обраних жанрів, але залежать від kind', () => {
+  assert.deepEqual(facetCounts(facetSet, { genres: ['Comedy'] }).genres, { Drama: 2, Action: 2, Comedy: 1 });
+  assert.deepEqual(facetCounts(facetSet, { kind: 'anime', genres: ['Comedy'] }).genres, { Drama: 2, Action: 2 });
+});
+
+test('facetCounts: пошук впливає на всі групи', () => {
+  const c = facetCounts(facetSet, { q: 'бета' });
+  assert.equal(c.kind.all, 1);
+  assert.equal(c.status.done, 1);
+  assert.equal(c.status.watching, 0);
+  assert.equal(c.shelf.anti, 1);
+  assert.equal(c.shelf.rec, 0);
+  assert.deepEqual(c.shelf.lists, { L1: 1, L2: 1 });
+  assert.deepEqual(c.genres, { Drama: 1 });
 });
 
 test('рекомендації в посиланні: туди й назад', async () => {

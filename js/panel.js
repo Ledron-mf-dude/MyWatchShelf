@@ -3,13 +3,14 @@
 import {
   STATUS_IDS, KIND_IDS, statusLabel, kindLabel, esc, safeUrl, backdrop, fmtRating, fmtScore, fmtRuntime, genreName,
   parseInput, nextEpisode, progressText, progressPct, seasonTotal, episodesWatched, episodesTotal, recItem, encodeRecs, filterSort, listNames, insights,
+  markPatch, markOf, antiPool,
 } from './logic.js';
 import { t, tn, getLang } from './i18n.js';
 import * as catalog from './meta.js';
 import { store } from './store.js';
 import { listdefs, defId } from './synced.js';
 import {
-  cleanListFilter, isEmptyFilter, listDiff, listMatch, manualPick, tickManual, manualNote, nameTaken, listKey, nameList, listPlan, publicOver, canWrite, PUBLIC_MAX, listHash,
+  cleanListFilter, isEmptyFilter, listDiff, listMatch, manualPick, tickManual, manualNote, nameTaken, listKey, nameList, listPlan, publicOver, canWrite, PUBLIC_MAX, listHash, antiHash,
 } from './social.js';
 import { cloud } from './cloud.js';
 import { $, layer, icon, ph, toast, ui, showOverlay, closeOverlay, remember, recall, confirmBox, promptBox } from './ui.js';
@@ -125,25 +126,33 @@ function progressHtml(e) {
 // panel.js і friends.js у циклі імпортів не має значення (без TDZ).
 export function setCardExtra(fn) { ui.cardExtra = fn; }
 
+// Оцінка й позначка «раджу / не раджу» — одразу під статусом, до сітки серій: обидві
+// ставлять раз, і так їх не треба шукати, гортаючи прогрес. Активна кнопка знімає позначку.
+function scoreHtml(e) {
+  const mark = markOf(e);
+  const mb = (v, ic, label) => `<button class="mark ${v} ${mark === v ? 'on' : ''}" data-act="mark" data-v="${v}" aria-pressed="${mark === v}">${icon(ic)}${t(label)}</button>`;
+  return `<section><h3>${t('card.score')} <small>${e.score ? (Number.isInteger(e.score) ? '' : fmtScore(e.score) + ' · ') + t('score.' + Math.floor(e.score)) : t('score.none')}</small></h3>
+      <div class="scores">${Array.from({ length: 10 }, (_, i) =>
+        `<button data-act="score" data-v="${i + 1}" class="${e.score >= i + 1 ? 'fill' : ''} ${Math.floor(e.score) === i + 1 ? 'on' : ''}" aria-pressed="${Math.floor(e.score) === i + 1}">${i + 1}</button>`).join('')}
+        <button data-act="score-half" class="half ${e.score % 1 ? 'on' : ''}" aria-pressed="${!!(e.score % 1)}" aria-label="${t('score.half')}" title="${t('score.half')}" ${e.score >= 1 && e.score < 10 ? '' : 'disabled'}>+½</button></div>
+      <div class="marks" role="group" aria-label="${t('mark.aria')}">${mb('rec', mark === 'rec' ? 'starFill' : 'star', 'mark.rec')}${mb('anti', 'ban', 'mark.anti')}</div>
+      <p class="muted small mt">${t('mark.sub.' + (mark || 'none'))}</p>
+      ${mark || e.lists?.length ? `<input class="inp mt" type="text" data-field="recNote" maxlength="500" placeholder="${t(mark === 'anti' ? 'anti.note.ph' : 'rec.note.ph')}" aria-label="${t('rec.note.aria')}" value="${esc(e.recNote)}">` : ''}</section>`;
+}
+
 function cardHtml(e) {
   const m = e.meta || {}, url = safeUrl(e.url);
   return `${headHtml(e, m)}
   <div class="card-body">
     <section><div class="status-seg">${STATUS_IDS.map(v =>
       `<button class="st-${v} ${e.status === v ? 'on' : ''}" data-act="set-status" data-v="${v}" aria-pressed="${e.status === v}"><i class="dot st-${v}"></i>${statusLabel(v)}</button>`).join('')}</div></section>
+    ${scoreHtml(e)}
     ${e.type === 'series' ? progressHtml(e) : ''}
-    <section><h3>${t('card.score')} <small>${e.score ? (Number.isInteger(e.score) ? '' : fmtScore(e.score) + ' · ') + t('score.' + Math.floor(e.score)) : t('score.none')}</small></h3>
-      <div class="scores">${Array.from({ length: 10 }, (_, i) =>
-        `<button data-act="score" data-v="${i + 1}" class="${e.score >= i + 1 ? 'fill' : ''} ${Math.floor(e.score) === i + 1 ? 'on' : ''}" aria-pressed="${Math.floor(e.score) === i + 1}">${i + 1}</button>`).join('')}
-        <button data-act="score-half" class="half ${e.score % 1 ? 'on' : ''}" aria-pressed="${!!(e.score % 1)}" aria-label="${t('score.half')}" title="${t('score.half')}" ${e.score >= 1 && e.score < 10 ? '' : 'disabled'}>+½</button></div></section>
     <section><h3>${t('card.link')}</h3>
       <div class="linkrow"><label class="field wide">${icon('link')}<input type="url" data-field="url" placeholder="${t('card.link.ph')}" value="${esc(e.url)}"></label>
         ${url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('play')}${t('watch')}</a>` : ''}</div></section>
-    <section><h3>${t('card.rec')}</h3>
-      <button class="toggle ${e.rec ? 'on' : ''}" data-act="rec" role="switch" aria-checked="${!!e.rec}">${icon(e.rec ? 'starFill' : 'star')}
-        <span><b>${t('rec.on')}</b><small>${e.rec ? t('rec.on.sub') : t('rec.off.sub')}</small></span><i></i></button>
-      ${e.rec || e.lists?.length ? `<input class="inp mt" type="text" data-field="recNote" maxlength="500" placeholder="${t('rec.note.ph')}" value="${esc(e.recNote)}">` : ''}
-      <div class="lists"><span>${t('lists')}</span>${listNames(store.list()).map(l =>
+    <section><h3>${t('lists')}</h3>
+      <div class="lists">${listNames(store.list()).map(l =>
         `<button class="chip ${(e.lists || []).includes(l) ? 'on' : ''}" data-act="list-toggle" data-v="${esc(l)}" aria-pressed="${(e.lists || []).includes(l)}">${icon('folder')}${esc(l)}</button>`).join('')}
         <button class="chip reset" data-act="list-new">${icon('plus')}${t('list.new')}</button></div>
       ${e.lists?.length ? `<p class="muted small mt">${t('lists.note')}</p>` : ''}
@@ -220,7 +229,8 @@ export const cardActions = {
     const s = store.get(ui.overlay.id).score;
     if (s >= 1 && s < 10) cardSave({ score: s % 1 ? Math.floor(s) : s + 0.5 });
   },
-  rec: () => cardSave({ rec: !store.get(ui.overlay.id).rec }),
+  // натиснута вдруге позначка знімається, інша — заміняє її (markPatch гасить сусідню)
+  mark: v => cardSave(markPatch(markOf(store.get(ui.overlay.id)) === v ? '' : v)),
   season: v => { const e = store.get(ui.overlay.id); if (+v !== e.season) cardSave({ season: +v, episode: 0 }); },
   episode: v => {
     const e = store.get(ui.overlay.id), n = +v === e.episode ? +v - 1 : +v;
@@ -455,7 +465,10 @@ export const palRetry = () => runSearch($('#pal-q')?.value || '');
 // ── поширення рекомендацій ────────────────────────────────────────
 // list — назва добірки; порожньо — загальні рекомендації.
 // Що потрапляє за посиланням: записи добірки або (list порожній) усе з позначкою «раджу».
-export const sharePool = (all, l) => (l ? all.filter(e => (e.lists || []).includes(l)) : all.filter(e => e.rec));
+// ANTI_LIST — автоматичний список «не раджу». Назва добірки так зватись не може: назви
+// завжди обрізані (sanitize робить trim), а тут пробіл попереду; у посиланні ж — ANTI_KEY.
+export const ANTI_LIST = ' anti';
+export const sharePool = (all, l) => (l === ANTI_LIST ? antiPool(all) : l ? all.filter(e => (e.lists || []).includes(l)) : all.filter(e => e.rec));
 const byScore = (a, b) => (b.score || 0) - (a.score || 0) || a.title.localeCompare(b.title, getLang());
 
 // Умови добірки словами: «Аніме, серіали · від 2024 · моя оцінка 8+».
@@ -490,42 +503,46 @@ export function ensureKey(name) {
 }
 // Посилання на список: живе (з входом) або знімок у самому посиланні.
 export async function shareLink(list = '') {
-  const items = sharePool(store.list(), list).sort(byScore).map(recItem);
+  const items = sharePool(store.list(), list).sort(byScore).map(recItem), anti = list === ANTI_LIST;
   if (!items.length) return null;
   const base = location.origin + location.pathname;
   let link, live = false;
   if (cloud.user) {
     try {
       // ключ мусить бути в публічному документі раніше, ніж посилання піде до людей
-      const key = list ? ensureKey(list) : '';
+      const key = list && !anti ? ensureKey(list) : '';
       await cloud.publishNow();
-      link = base + listHash(cloud.user.uid, list, key); live = true;
+      link = base + (anti ? antiHash(cloud.user.uid) : listHash(cloud.user.uid, list, key)); live = true;
     } catch { /* нижче — знімок */ }
   }
-  link ??= `${base}#r=${await encodeRecs(S.name, items, list)}`;
+  link ??= `${base}#r=${await encodeRecs(S.name, items, anti ? '' : list, anti)}`;
   return { link, live, items };
 }
 export async function openShare(list = '') {
   const all = store.list(), names = listNames(all);
   const pool = l => sharePool(all, l);
-  if (!list && !pool('').length && names.length) list = names[0];
+  if (!list && !pool('').length) list = names[0] || (pool(ANTI_LIST).length ? ANTI_LIST : '');
   const sl = await shareLink(list);
   if (!sl) return toast(t('share.none'), { ms: 4200 });
-  const { link, live, items } = sl, cond = condDef(list);
-  const tab = (l, label, n) => `<button class="chip ${l === list ? 'on' : ''}" data-act="share-list" data-v="${esc(l)}">${l ? icon('folder') : icon('starFill')}${esc(label)}<small>${n}</small></button>`;
+  // anti — автоматичний список «не раджу»: як загальні рекомендації, без редагування
+  const anti = list === ANTI_LIST, coll = list && !anti;
+  const { link, live, items } = sl, cond = coll ? condDef(list) : null;
+  const tab = (l, label, n) => `<button class="chip ${l === list ? 'on' : ''}" data-act="share-list" data-v="${esc(l)}" aria-pressed="${l === list}">${icon(l === ANTI_LIST ? 'ban' : l ? 'folder' : 'starFill')}${esc(label)}<small>${n}</small></button>`;
+  const tabs = [pool('').length ? tab('', t('share.title'), pool('').length) : '', pool(ANTI_LIST).length ? tab(ANTI_LIST, t('anti.title.my'), pool(ANTI_LIST).length) : '',
+    ...names.map(l => tab(l, l, pool(l).length))].filter(Boolean);
   showOverlay({ type: 'share', link, list }, `
     <div class="palette narrow" role="dialog" aria-label="${t('menu.share')}">
-      <div class="pal-head"><h2>${list ? esc(list) : t('share.title')} <small>${items.length}</small></h2><button class="rb" data-act="close" aria-label="${t('close')}">${icon('close')}</button></div>
+      <div class="pal-head"><h2>${anti ? t('anti.title.my') : list ? esc(list) : t('share.title')} <small>${items.length}</small></h2><button class="rb" data-act="close" aria-label="${t('close')}">${icon('close')}</button></div>
       <div class="share">
-        ${names.length ? `<div class="share-tabs">${pool('').length ? tab('', t('share.title'), pool('').length) : ''}${names.map(l => tab(l, l, pool(l).length)).join('')}</div>` : ''}
+        ${names.length || tabs.length > 1 ? `<div class="share-tabs">${tabs.join('')}</div>` : ''}
         <div class="share-strip">${items.slice(0, 6).map(x => ph(x.id, x.t, 'small', '', true)).join('')}${items.length > 6 ? `<span class="morecount">+${items.length - 6}</span>` : ''}</div>
         <p><span class="badge static ${live ? 'ok' : ''}">${live ? t('share.live') : t('share.snap')}</span>
-          ${live ? t(!list ? 'share.live.text' : cond ? 'share.live.cond' : 'share.live.manual') : t('share.snap.text') + (cloud.available ? ' ' + t('share.snap.signin') : '')}</p>
+          ${live ? t(anti ? 'share.live.anti' : !list ? 'share.live.text' : cond ? 'share.live.cond' : 'share.live.manual') : t('share.snap.text') + (cloud.available ? ' ' + t('share.snap.signin') : '')}</p>
         <label class="field wide">${icon('link')}<input class="linkbox" readonly value="${esc(link)}" aria-label="${t('link')}"></label>
         <div class="hero-act">
           <button class="btn primary" data-act="copy">${icon('link')}${t('copy')}</button>
           ${navigator.share ? `<button class="btn" data-act="native-share">${icon('share')}${t('send')}</button>` : ''}
-          ${list ? `<button class="btn" data-act="list-edit" data-v="${esc(list)}">${icon('filter')}${t('edit')}</button>` : ''}
+          ${coll ? `<button class="btn" data-act="list-edit" data-v="${esc(list)}">${icon('filter')}${t('edit')}</button>` : ''}
           ${cond ? `<button class="btn" data-act="list-rebuild" data-v="${esc(list)}">${icon('refresh')}${t('rebuild.btn')}</button>` : ''}
           <a class="btn" href="${esc(link + '&me=1')}" target="_blank" rel="noopener">${icon('external')}${t('share.preview')}</a>
         </div>

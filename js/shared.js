@@ -7,10 +7,13 @@ import { listdefs, defId } from './synced.js';
 import { listDiff } from './social.js';
 import { cloud } from './cloud.js';
 import { app, icon, ph, toast, confirmBox } from './ui.js';
-import { sharePool, shareLink, openShare, filterText, condDef } from './panel.js';
+import { sharePool, shareLink, openShare, filterText, condDef, ANTI_LIST } from './panel.js';
 
+// name: '' — загальні рекомендації, ANTI_LIST — автоматичний «не раджу» (обидва без
+// редагування й видалення), інакше — назва добірки.
 function listCard(name, rows, all) {
-  const cond = condDef(name);
+  const anti = name === ANTI_LIST, coll = name && !anti;
+  const cond = coll ? condDef(name) : null;
   // добірка за умовами застаріла, коли полиця вже розійшлася з умовами
   const d = cond ? listDiff(all, name, cond.f, cond) : null, stale = d && (d.add.length || d.drop.length);
   // додане рукою поверх умов — щоб було видно, чому в добірці є не лише відповідне умовам
@@ -18,32 +21,32 @@ function listCard(name, rows, all) {
   const top = [...rows].sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 6);
   const v = esc(name);
   return `<article class="sh-card">
-    <header><h2>${name ? icon('folder') + v : icon('starFill') + t('share.title')}</h2><span class="count">${rows.length} ${tn('title', rows.length)}</span></header>
+    <header><h2>${anti ? icon('ban') + t('anti.title.my') : name ? icon('folder') + v : icon('starFill') + t('share.title')}</h2><span class="count">${rows.length} ${tn('title', rows.length)}</span></header>
     ${rows.length
     ? `<div class="share-strip">${top.map(e => ph(e.id, e.title, 'small', '', true)).join('')}${rows.length > 6 ? `<span class="morecount">+${rows.length - 6}</span>` : ''}</div>`
-    : `<p class="muted small">${t('sh.general.empty')}</p>`}
-    ${name ? `<p class="muted small">${cond ? `${icon('filter')} ${esc(filterText(cond.f))}${hand ? ` · ${t('sh.hand', { n: hand })}` : ''}` : t('sh.manual')}${stale ? ` <span class="badge static warn">${t('sh.stale', { a: d.add.length, d: d.drop.length })}</span>` : ''}</p>` : rows.length ? `<p class="muted small">${t('sh.general.text')}</p>` : ''}
+    : `<p class="muted small">${t(anti ? 'sh.anti.empty' : 'sh.general.empty')}</p>`}
+    ${coll ? `<p class="muted small">${cond ? `${icon('filter')} ${esc(filterText(cond.f))}${hand ? ` · ${t('sh.hand', { n: hand })}` : ''}` : t('sh.manual')}${stale ? ` <span class="badge static warn">${t('sh.stale', { a: d.add.length, d: d.drop.length })}</span>` : ''}</p>` : rows.length ? `<p class="muted small">${t(anti ? 'sh.anti.text' : 'sh.general.text')}</p>` : ''}
     ${rows.length ? `<div class="hero-act">
       <button class="btn primary" data-act="sh-copy" data-v="${v}">${icon('link')}${t('copy')}</button>
       <button class="btn" data-act="share-list" data-v="${v}">${icon('share')}${t('sh.share')}</button>
-      ${name ? `<button class="btn" data-act="list-edit" data-v="${v}">${icon('filter')}${t('edit')}</button>` : ''}
+      ${coll ? `<button class="btn" data-act="list-edit" data-v="${v}">${icon('filter')}${t('edit')}</button>` : ''}
       ${cond ? `<button class="btn" data-act="list-rebuild" data-v="${v}">${icon('refresh')}${t('rebuild.btn')}</button>` : ''}
-      ${name ? `<button class="btn ghost" data-act="sh-drop" data-v="${v}" aria-label="${t('sh.drop')}: ${v}" title="${t('sh.drop')}">${icon('trash')}</button>` : ''}
+      ${coll ? `<button class="btn ghost" data-act="sh-drop" data-v="${v}" aria-label="${t('sh.drop')}: ${v}" title="${t('sh.drop')}">${icon('trash')}</button>` : ''}
     </div>` : ''}
   </article>`;
 }
 
 export function renderShare() {
-  const all = store.list(), names = listNames(all), general = sharePool(all, '');
+  const all = store.list(), names = listNames(all), general = sharePool(all, ''), anti = sharePool(all, ANTI_LIST);
   const head = `<header class="page-head"><h1>${t('nav.share')}</h1><span class="count">${names.length} ${tn('coll', names.length)}</span>
     <span class="grow"></span><button class="btn primary" data-act="list-build">${icon('plus')}${t('list.new')}</button></header>`;
-  if (!names.length && !general.length) {
+  if (!names.length && !general.length && !anti.length) {
     app.innerHTML = `${head}<div class="empty">${icon('share')}<b>${t('sh.empty.title')}</b><p>${t('sh.empty.text')}</p>
       <button class="btn primary" data-act="list-build">${icon('plus')}${t('list.new')}</button></div>`;
     return;
   }
   app.innerHTML = `${head}<p class="muted sh-note">${t('sh.note')}</p>
-    <div class="sh-grid">${listCard('', general, all)}${names.map(n => listCard(n, sharePool(all, n), all)).join('')}</div>`;
+    <div class="sh-grid">${listCard('', general, all)}${listCard(ANTI_LIST, anti, all)}${names.map(n => listCard(n, sharePool(all, n), all)).join('')}</div>`;
 }
 
 export const shareActions = {

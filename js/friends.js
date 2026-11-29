@@ -391,9 +391,11 @@ addEventListener('online', () => { if (cur && location.hash.startsWith('#u=')) {
 const nameOf = recs => (recs.name || '').slice(0, 80);
 const friendId = recs => (recs.uid || snapId(nameOf(recs), recs.items));
 const listOf = recs => (recs.uid ? (recs.title || '').slice(0, 40) : '');   // назва добірки на живому посиланні
-const mayKeep = recs => !!recs && !isOwn(recs) && needsKeep(friends.get(friendId(recs)), listOf(recs));
+// Список «не раджу» не запам'ятовуємо: у «Друзях» лише рекомендації, а так тихо
+// запам'ятались би загальні рекомендації, яких людина тут не бачила (у знімка — нічого).
+const mayKeep = recs => !!recs && !recs.anti && !isOwn(recs) && needsKeep(friends.get(friendId(recs)), listOf(recs));
 export function keepButton(recs) {
-  if (!recs || isOwn(recs)) return '';
+  if (!recs || recs.anti || isOwn(recs)) return '';
   if (!mayKeep(recs)) return `<button class="btn lg" disabled>${icon('check')}${t('fr.kept.done')}</button>`;
   return `<button class="btn lg" data-act="friend-keep">${icon('user')}${t('fr.keep')}</button>`;
 }
@@ -437,7 +439,9 @@ export const friendActions = {
       // Те, що на сторінці, кладемо одразу лише коли копії ще немає: добірка не має витіснити вже зібране.
       if (f && !Object.hasOwn(socialCache.get().recs, id)) cacheRecs(id, recsFor(f, cur.items));
       pullRecs({ id, uid: id });   // на сторінці могла бути лише одна добірка — беремо весь список
-    } else friends.save(id, { name, kind: 'snap', follow: true, items: recsFor(null, cur.items), added, lists: addList([], (cur.title || '').slice(0, 40)) });
+    // Знімок надіслано мені цілком: p: 0 у знімку добірки лише каже, що тайтл у ній без
+    // «раджу», — він теж мій (як і до позначок у знімку); «не раджу» recsFor відкидає.
+    } else friends.save(id, { name, kind: 'snap', follow: true, items: recsFor(null, cur.items.map(({ p, ...x }) => x)), added, lists: addList([], (cur.title || '').slice(0, 40)) });
     redraw();
     // Кажемо, що саме сталося й де це тепер шукати.
     const who = name || t('fr.unsigned');

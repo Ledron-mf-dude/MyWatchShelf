@@ -890,3 +890,24 @@ test('friendTable: стовпці — за іменем без огляду на
   // сховали й повернули Богдана: added став найновішим, а місце стовпця те саме
   assert.deepEqual(order([F('u1', '', 1), F('u3', '', 3), F('u4', '', 4), F('u2', '', 99)]), a);
 });
+
+test('«не раджу»: лише-anti тайтл не рекомендація — ні в recsFor, ні в таблиці «Друзі»', () => {
+  const items = [{ id: 'tt0000001', st: 'done' }, { id: 'tt0000002', p: 0, a: 1, st: 'dropped' }];
+  assert.deepEqual(recsFor(F('oleh', { kept: true }), items).map(x => x.id), ['tt0000001']);
+  assert.deepEqual(recsFor(null, items).map(x => x.id), ['tt0000001']);
+  const recs = { oleh: items.map(x => ({ ...x, t: x.id, k: 'anime', s: 8 })) };
+  const rows = friendTable({ entries: [], friends: [F('oleh', { kept: true, follow: true })], replies: {}, recs }).rows.map(r => r.id);
+  assert.deepEqual(rows, ['tt0000001']);
+});
+test('«не раджу» в запам’ятаній добірці — теж не рекомендація', () => {
+  const items = [{ id: 'tt0000001', p: 0, l: ['Нові'] }, { id: 'tt0000002', p: 0, a: 1, l: ['Нові'], st: 'dropped' }];
+  assert.deepEqual(recsFor(F('oleh', { lists: ['Нові'] }), items).map(x => x.id), ['tt0000001']);
+  const recs = { oleh: items.map(x => ({ ...x, t: x.id, k: 'anime', s: 8 })) };
+  const rows = friendTable({ entries: [], friends: [F('oleh', { follow: true, lists: ['Нові'] })], replies: {}, recs }).rows.map(r => r.id);
+  assert.deepEqual(rows, ['tt0000001']);
+});
+test('«не раджу»: запис із anti рахується публікованим, а посилання на список має зарезервований ключ', async () => {
+  const { antiHash, publicOver } = await import('../js/social.js');
+  assert.equal(publicOver([{ anti: true }, { rec: true }, {}], []), 0);
+  assert.equal(antiHash('abc'), '#u=abc&c=anti');
+});

@@ -31,7 +31,7 @@ export function entryCard(e, { rank = 0 } = {}) {
     ${rank ? `<span class="rank" aria-hidden="true">${rank}</span>` : ''}
     <div class="pc-body">
       <div class="pc-img">${ph(e.id, e.title, 'medium', 'fill')}
-        <span class="pc-top">${e.score ? `<b class="badge score">${icon('starFill')}${fmtScore(e.score)}</b>` : ''}${e.rec ? `<b class="badge rec">${t('badge.rec')}</b>` : ''}</span>
+        <span class="pc-top">${e.score ? `<b class="badge score">${icon('starFill')}${fmtScore(e.score)}</b>` : ''}${e.rec ? `<b class="badge rec">${t('badge.rec')}</b>` : ''}${e.anti ? `<b class="badge anti">${t('badge.anti')}</b>` : ''}</span>
         ${m.imdb ? `<span class="badge imdb">IMDb ${fmtRating(m.imdb)}</span>` : ''}
         <div class="pc-acts">
           ${url ? `<a class="rb solid" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${t('watch')}" aria-label="${t('watch')}">${icon('play')}</a>` : ''}
@@ -164,7 +164,7 @@ function rowHtml(e) {
   return `<li class="row" data-id="${e.id}" data-act="open" tabindex="0" aria-label="${esc(e.title)}">
     ${ph(e.id, e.title, 'small')}
     <div class="row-main">
-      <div class="row-title"><i class="dot st-${e.status}"></i><b>${esc(e.title)}</b>${e.rec ? `<span class="badge rec static">${t('badge.rec')}</span>` : ''}</div>
+      <div class="row-title"><i class="dot st-${e.status}"></i><b>${esc(e.title)}</b>${e.rec ? `<span class="badge rec static">${t('badge.rec')}</span>` : ''}${e.anti ? `<span class="badge anti static">${t('badge.anti')}</span>` : ''}</div>
       <div class="row-sub">${esc([kindLabel(e.kind), e.year].filter(Boolean).join(' · '))}</div>
       <div class="row-meta">${esc(line)}</div>
       ${e.type === 'series' && pct > 0 ? `<i class="bar thin" style="--w:${pct}%"></i>` : ''}
@@ -431,12 +431,21 @@ function recParts(recs) {
   return zones;
 }
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+// Що автор зробив із тайтлом: статус і позначка. «Раджу» — лише в добірці (у загальних
+// рекомендаціях раджу все), «не раджу» — скрізь, крім самого списку «не раджу».
+// Старі документи й знімки статусу не несуть — тоді рядка немає, як і раніше.
+function markLine(x, { title, anti }) {
+  if (!x.st) return '';
+  const b = x.a ? (anti ? '' : `<span class="badge anti static">${t('badge.anti')}</span>`)
+    : title && x.p !== 0 ? `<span class="badge rec static">${t('badge.rec')}</span>` : '';
+  return `<p class="rec-st"><span><i class="dot st-${x.st}"></i>${statusLabel(x.st)}</span>${b}</p>`;
+}
 // Список не відкрився: без тексту помилки з глибини, лише що сталося й що робити.
 function renderRecsFail() {
   const f = view.fail;
   app.innerHTML = !f ? `<div class="empty"><b>${t('recs.loading')}</b></div>`   // ще вантажиться
     : f.kind === 'nolist'
-    ? `<div class="empty">${icon('folder')}<b>${t('recs.nolist.title')}</b><p>${cap(t('recs.nolist.text', { owner: esc(f.name || t('reply.author')) }))}</p>
+    ? `<div class="empty">${icon(f.anti ? 'ban' : 'folder')}<b>${t(f.anti ? 'anti.nolist.title' : 'recs.nolist.title')}</b><p>${cap(t(f.anti ? 'anti.nolist.text' : 'recs.nolist.text', { owner: esc(f.name || t('reply.author')) }))}</p>
         <a class="btn primary" href="#u=${esc(f.uid)}">${t('recs.nolist.go')}</a></div>`
     : f.kind === 'net'
       ? `<div class="empty">${icon('link')}<b>${t('recs.fail.title')}</b><p>${t('recs.net.text')}</p><button class="btn primary" data-act="recs-retry">${icon('refresh')}${t('retry')}</button></div>`
@@ -444,7 +453,7 @@ function renderRecsFail() {
 }
 export function renderRecs() {
   if (!view.recs) return renderRecsFail();
-  const { name, items, title } = view.recs, parts = recParts(view.recs), own = !!parts.get('banner');
+  const { name, items, title, anti } = view.recs, parts = recParts(view.recs), own = !!parts.get('banner');
   zoneHtml.clear();
   const z = (key, cls = '') => {
     const html = parts.get(key) || '';
@@ -457,9 +466,9 @@ export function renderRecs() {
   ${z('banner')}
   <section class="hero recs-hero" data-img>
     ${lead ? `<img class="hero-bg" alt="" src="${backdrop(lead.id)}">` : ''}
-    <div class="hero-in"><span class="kicker">${title ? (name ? t('recs.list.by', { name: esc(name) }) : t('recs.list')) : t('recs.kicker')}</span>
-      <h1>${title ? esc(title) : name ? t('recs.title.by', { name: esc(name) }) : t('recs.title')}</h1>
-      <p class="hero-plot">${t(own ? 'recs.text.own' : 'recs.text', { n: count('title', items.length) })}</p>
+    <div class="hero-in"><span class="kicker">${anti ? t('anti.kicker') : title ? (name ? t('recs.list.by', { name: esc(name) }) : t('recs.list')) : t('recs.kicker')}</span>
+      <h1>${anti ? (name ? t('anti.title.by', { name: esc(name) }) : t('anti.title')) : title ? esc(title) : name ? t('recs.title.by', { name: esc(name) }) : t('recs.title')}</h1>
+      <p class="hero-plot">${t(own ? 'recs.text.own' : anti ? 'anti.text' : 'recs.text', { n: count('title', items.length) })}</p>
       ${z('keep', 'hero-act')}</div>
   </section>
   ${z('who')}${z('taste')}${z('bar', 'reply-bar')}
@@ -467,11 +476,12 @@ export function renderRecs() {
       <span class="rec-n">${i + 1}</span>${ph(x.id, x.t, 'medium')}
       <div class="rec-main"><div class="rec-top"><h3>${esc(x.t)}${x.s ? `<b class="rec-sm" title="${t('author.score')}">${icon('starFill')}${fmtScore(x.s)}</b>` : `<small class="rec-sm none">${t('author.none')}</small>`}</h3>
         <p class="row-sub">${esc([kindLabel(x.k), x.y].filter(Boolean).join(' · '))}${x.r ? ` · IMDb ${fmtRating(x.r)}` : ''}</p>
+        ${markLine(x, view.recs)}
         ${x.n ? `<blockquote>${esc(x.n)}</blockquote>` : ''}
         ${z('a:' + x.id, 'rec-acts')}${z('o:' + x.id)}</div>
         <div class="reply" data-act="reply-box">${z('r:' + x.id)}${z('n:' + x.id)}${z('t:' + x.id, 'reply-st')}</div></div>
       ${x.s ? `<div class="rec-score"><b>${fmtScore(x.s)}</b><small>${t('author.score')}</small></div>` : `<div class="rec-score none" title="${t('author.score')}"><small>${t('author.none')}</small></div>`}
-    </li>`).join('') || `<li class="empty">${icon('star')}<b>${t('recs.empty.title')}</b><p>${t('recs.empty.text')}</p></li>`}</ul>`;
+    </li>`).join('') || `<li class="empty">${icon(anti ? 'ban' : 'star')}<b>${t('recs.empty.title')}</b><p>${t(anti ? 'anti.empty.text' : 'recs.empty.text')}</p></li>`}</ul>`;
 }
 // Оновлення на місці: лише шматки, що змінились. Поле, в якому саме набирають
 // коментар, не чіпаємо (оновиться наступного разу); натиснутій кнопці повертаємо фокус.

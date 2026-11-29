@@ -178,7 +178,7 @@ textarea.inp{display:block; resize:vertical; min-height:76px}
 .pc:hover .pc-img,.pc:focus-visible .pc-img{transform:translateY(-4px); box-shadow:0 0 0 2px var(--accent), 0 18px 32px -18px rgba(0,0,0,.7)}
 .pc h3{margin-top:10px; font-size:14px; font-weight:700; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
 .pc p{display:flex; align-items:center; gap:6px; margin-top:3px; font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-.pc-top{position:absolute; top:8px; left:8px; display:flex; gap:5px}
+.pc-top{position:absolute; top:8px; left:8px; right:8px; display:flex; flex-wrap:wrap; gap:5px}   /* на вузькій плитці «не раджу» переноситься під оцінку */
 .pc-acts{position:absolute; right:8px; bottom:10px; display:flex; gap:6px; opacity:0; transform:translateY(6px); transition:.18s}
 .pc:hover .pc-acts,.pc:focus-within .pc-acts,.pc-acts.show{opacity:1; transform:none}
 .pc-bar{position:absolute; left:0; right:0; bottom:0; height:4px; background:rgba(255,255,255,.2)}
@@ -191,6 +191,8 @@ textarea.inp{display:block; resize:vertical; min-height:76px}
 .badge.static{position:static; background:var(--surface2); color:var(--muted); backdrop-filter:none; border:1px solid var(--line)}
 .badge.imdb.static{color:var(--amber)} .badge.score.static{color:var(--amber)}
 .badge.static.ok{color:var(--green)} .badge.static.add{color:var(--accent); border-color:var(--accent)} .badge.rec.static{background:transparent; color:var(--amber); border-color:var(--amber)}
+/* «не раджу»: на постері — темна плашка, як в оцінки, у рядку — червона рамка поруч із жовтою «раджу» */
+.badge.anti{color:#FF9C88} .badge.anti.static{background:transparent; color:var(--red); border-color:var(--red)}
 a.badge.static:hover{border-color:var(--accent); color:var(--accent)}
 .rank{flex:none; margin-right:-18px; font-weight:800; font-size:150px; line-height:.74; letter-spacing:-.08em; color:var(--bg);
   -webkit-text-stroke:2px var(--faint); user-select:none; margin-top:147px}
@@ -287,6 +289,9 @@ blockquote{padding:8px 14px; border-left:3px solid var(--accent); border-radius:
 .signin-why{display:block; margin-top:6px; font-size:12.5px}
 .rec-acts{display:flex; flex-wrap:wrap; align-items:center; gap:8px}
 .rec-sm{display:none} .rec-score.none small{font-size:12px}
+/* статус автора й позначка біля тайтла на сторінці гостя */
+.rec-st{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:13px; font-weight:700; color:var(--muted)}
+.rec-st>span:first-child{display:inline-flex; align-items:center; gap:6px}
 .reply{width:100%; display:grid; gap:8px; margin-top:6px; cursor:default}
 .reply:not(:has(>.z:not(:empty))){display:none}
 .reply h4,.others h4{font-size:12px; font-weight:800; color:var(--faint); text-transform:uppercase; letter-spacing:.04em} .reply h4 small{color:var(--accent); font-size:13px}
@@ -354,6 +359,14 @@ blockquote{padding:8px 14px; border-left:3px solid var(--accent); border-radius:
 .scores button.on{background:var(--accent); color:var(--accent-ink)}
 .scores button.half{border-style:dashed; font-size:13px} .scores button.half.on{border-style:solid} .scores button:disabled{opacity:.4; cursor:default; pointer-events:none}
 .linkrow{display:flex; gap:8px}
+/* позначка «раджу / не раджу»: дві кнопки поруч під балами; натиснута вдруге — знімається */
+.marks{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px}
+.mark{display:flex; align-items:center; justify-content:center; gap:8px; min-width:0; min-height:44px; padding:8px 10px; border:1px solid var(--line); border-radius:var(--r); background:var(--surface); font-weight:700; font-size:14px; color:var(--muted); transition:.15s}
+.mark .ic{flex:none; width:18px; height:18px}
+.mark:hover{color:var(--text); border-color:var(--faint)}
+.mark.rec.on{border-color:var(--amber); background:color-mix(in srgb,var(--amber) 14%,var(--surface)); color:var(--text)} .mark.rec.on .ic{color:var(--amber)}
+.mark.anti.on{border-color:var(--red); background:color-mix(in srgb,var(--red) 12%,var(--surface)); color:var(--text)} .mark.anti.on .ic{color:var(--red)}
+.card h3+.lists{margin-top:0}
 .toggle{display:flex; width:100%; align-items:center; gap:14px; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r); background:var(--surface); text-align:left; transition:.15s}
 .toggle>.ic{width:22px; height:22px; color:var(--faint)}
 .toggle span{flex:1} .toggle b{display:block; font-size:14px} .toggle small{display:block; font-size:12.5px; color:var(--muted); font-weight:500}

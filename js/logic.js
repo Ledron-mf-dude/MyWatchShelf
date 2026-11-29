@@ -103,6 +103,7 @@ export function sanitize(e) {
     url: safeUrl(str(e.url, 2000)),
     note: str(e.note, 5000),
     rec: !!e.rec,
+    anti: !e.rec && !!e.anti,   // «не раджу»; з «раджу» разом бути не може — виграє «раджу»
     recNote: str(e.recNote, 500),
     lists: [...new Set((Array.isArray(e.lists) ? e.lists : []).map(x => str(x, 40).trim()).filter(Boolean))].slice(0, 8),
     added: Number(e.added) || updated,
@@ -280,13 +281,21 @@ export function insights(list) {
 }
 
 // ── рекомендації ──────────────────────────────────────────────────
+// Позначка тайтла: 'rec' (раджу), 'anti' (не раджу) або '' (без). Патч для запису, що ставить
+// одну позначку й гасить іншу: так «не раджу» не програє «раджу», що вже стоїть на записі.
+export const markPatch = mark => ({ rec: mark === 'rec', anti: mark === 'anti' });
+export const markOf = e => (e?.rec ? 'rec' : e?.anti ? 'anti' : '');
+// Автоматичний список «не раджу»: усе з цією позначкою (у посиланні — c=ANTI_KEY).
+export const antiPool = all => all.filter(e => e.anti);
 // У рекомендації йде лише те, що не соромно показати: назва, оцінка,
 // кілька слів «чому». Посилання «де дивлюсь» і нотатки лишаються вдома.
-// p: 0 — запис не в загальних рекомендаціях, а лише в добірках; l — назви добірок.
+// p: 0 — запис не в загальних рекомендаціях, а лише в добірках (або лише «не раджу»);
+// l — назви добірок; st — статус автора; a: 1 — позначка «не раджу».
 export const recItem = e => ({
   id: e.id, k: e.kind, t: e.title, y: e.year || '',
   s: e.score || 0, n: e.recNote || '', r: e.meta?.imdb || 0,
   ...(e.rec ? {} : { p: 0 }), ...(e.lists?.length ? { l: e.lists } : {}),
+  ...(STATUS_IDS.includes(e.status) ? { st: e.status } : {}), ...(e.anti && !e.rec ? { a: 1 } : {}),
 });
 
 // Мапа «ключ добірки → назва» з публічного документа: за нею посилання
@@ -312,7 +321,9 @@ export function cleanRecs(data) {
         id: x.id, k: KIND_IDS.includes(x.k) ? x.k : 'series', t: str(x.t, 300) || x.id,
         y: str(x.y, 20), s: half(x.s), n: str(x.n, 500),
         r: Number(x.r) > 0 ? Math.min(10, Number(x.r)) : 0,
-        ...(x.p === 0 ? { p: 0 } : {}), ...(l.length ? { l } : {}),
+        // «не раджу» ніколи не в загальних рекомендаціях: a: 1 тягне за собою p: 0
+        ...(x.p === 0 || x.a === 1 ? { p: 0 } : {}), ...(l.length ? { l } : {}),
+        ...(STATUS_IDS.includes(x.st) ? { st: x.st } : {}), ...(x.a === 1 ? { a: 1 } : {}),
       };
     });
   const out = { name: str(data?.name, 80), items };
@@ -338,8 +349,15 @@ export function recsHash(raw) {
 // key — сталий ключ добірки, name — її назва з посилання. Ключ важить більше (добірку
 // могли перейменувати); коли його немає в cols автора — шукаємо за назвою. Добірки
 // немає (ні ключа, ні назви; порожня чи видалена) — { missing }, щоб сказати по-людськи.
+// Зарезервований ключ автоматичного списку «не раджу»: #u=<uid>&c=anti. Ключі добірок —
+// [a-z0-9]{6,16}, а «anti» має 4 літери, тож збігтися з ними не може.
+export const ANTI_KEY = 'anti';
 export function listView(data, key, name) {
   if (!data) return null;
+  if (key === ANTI_KEY) {
+    const items = data.items.filter(x => x.a === 1);
+    return items.length ? { name: data.name, title: '', open: !!data.open, anti: true, items } : { missing: true, name: data.name };
+  }
   const title = (key && colName(data.cols, key)) || name;
   const items = data.items.filter(x => (title ? (x.l || []).includes(title) : x.p !== 0));
   if ((key || name) && (!title || !items.length)) return { missing: true, name: data.name };
@@ -445,8 +463,19 @@ async function pipe(bytes, stream, limit = MAX_RAW) {
 }
 
 // Список-знімок, зашитий просто в посилання: сервер для цього не потрібен.
-export async function encodeRecs(name, items, title = '') {
-  const compact = { n: name || '', i: items.map(x => [x.id, x.k, x.t, x.y, x.s, x.n, x.r]), ...(title ? { t: title } : {}) };
+// anti — знімок автоматичного списку «не раджу» (a: 1 у корені; назви добірки в нього немає).
+export async function encodeRecs(name, items, title = '', anti = false) {
+  // позиції 7 і 8 — статус (індекс у STATUS_IDS) і позначка: 1 — «не раджу», 2 — без позначки
+  // (запис лише в добірці, p: 0), 0 — «раджу»; без них масив лишається старим
+  const row = x => {
+    const a = [x.id, x.k, x.t, x.y, x.s, x.n, x.r], st = STATUS_IDS.indexOf(x.st);
+    if (st >= 0 || x.a || x.p === 0) a.push(st, x.a ? 1 : x.p === 0 ? 2 : 0);
+    return a;
+  };
+  // Рядки «не раджу» лежать під x, а не i: старий клієнт (з кешу) не знає позначки й показав
+  // би їх як рекомендації — а так бачить порожню добірку з назвою «Не раджу».
+  const rows = items.map(row);
+  const compact = { n: name || '', ...(anti ? { x: rows, a: 1, t: t('anti.title.my') } : { i: rows, ...(title ? { t: title } : {}) }) };
   const raw = new TextEncoder().encode(JSON.stringify(compact));
   return b64u.enc(await pipe(raw, new CompressionStream('deflate-raw')));
 }
@@ -454,8 +483,11 @@ export async function decodeRecs(text) {
   if (typeof text !== 'string' || text.length > MAX_LINK) throw new Error(t('err.link.big'));
   const raw = await pipe(b64u.dec(text), new DecompressionStream('deflate-raw'));
   const c = JSON.parse(new TextDecoder().decode(raw));
-  return cleanRecs({
+  const r = cleanRecs({
     name: c.n, title: c.t,
-    items: (c.i || []).map(a => ({ id: a[0], k: a[1], t: a[2], y: a[3], s: a[4], n: a[5], r: a[6] })),
+    items: ((c.a === 1 ? c.x : c.i) || []).map(a => ({ id: a[0], k: a[1], t: a[2], y: a[3], s: a[4], n: a[5], r: a[6], st: STATUS_IDS[a[7]], a: a[8], p: a[8] === 2 ? 0 : undefined })),
   });
+  // список «не раджу»: лише записи з цією позначкою, як і в живому посиланні (listView)
+  if (c.a === 1) { delete r.title; r.anti = true; r.items = r.items.filter(x => x.a === 1); }
+  return r;
 }

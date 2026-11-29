@@ -6,6 +6,7 @@ import {
   filterSort, encodeRecs, decodeRecs, cleanRecs, fmtRating, statusLabel, kindLabel,
   episodesWatched, episodesTotal, progressPct, minutesWatched, insights, fmtRuntime, genreName,
   agenda, dayDiff, tasteMatch, matchTag, pickCandidates, listNames, recItem, listView, recsHash,
+  markPatch, markOf, antiPool, ANTI_KEY,
 } from '../js/logic.js';
 import { setLang, getLang, t, tn, defaultLang } from '../js/i18n.js';
 
@@ -336,4 +337,97 @@ test('переглянутий серіал: серій стільки, скіл
   assert.equal(episodesWatched({ type: 'series', status: 'done', season: 1, episode: 7 }), 7);
   assert.equal(episodesWatched({ ...e, status: 'watching' }), 0);
   assert.equal(episodesWatched({ type: 'movie', status: 'done' }), 0);
+});
+
+// ── статус і «не раджу» ───────────────────────────────────────────
+test('sanitize: «раджу» і «не раджу» разом не бувають — виграє «раджу»', () => {
+  const o = x => sanitize({ id: 'tt1234567', updated: 1, ...x });
+  assert.equal(o({}).anti, false);
+  assert.deepEqual([o({ anti: true }).rec, o({ anti: true }).anti], [false, true]);
+  assert.deepEqual([o({ rec: true, anti: true }).rec, o({ rec: true, anti: true }).anti], [true, false]);
+  assert.equal(o({ anti: 'так' }).anti, true);
+});
+test('markPatch: одна позначка гасить іншу навіть крізь sanitize', () => {
+  assert.deepEqual(markPatch('rec'), { rec: true, anti: false });
+  assert.deepEqual(markPatch('anti'), { rec: false, anti: true });
+  assert.deepEqual(markPatch(''), { rec: false, anti: false });
+  const base = { id: 'tt1234567', updated: 1, rec: true };
+  const e = sanitize({ ...base, ...markPatch('anti') });
+  assert.deepEqual([e.rec, e.anti, markOf(e)], [false, true, 'anti']);
+  assert.equal(markOf(sanitize({ ...e, ...markPatch('rec') })), 'rec');
+  assert.equal(markOf(sanitize({ ...e, ...markPatch('') })), '');
+});
+test('recItem: статус завжди, a: 1 лише для «не раджу»; запис лише з anti несе p: 0', () => {
+  const e = { id: 'tt0000001', kind: 'anime', title: 'A', status: 'dropped', score: 3 };
+  assert.deepEqual(recItem({ ...e, anti: true }), { id: 'tt0000001', k: 'anime', t: 'A', y: '', s: 3, n: '', r: 0, p: 0, st: 'dropped', a: 1 });
+  const r = recItem({ ...e, rec: true, status: 'done' });
+  assert.deepEqual([r.st, 'a' in r, 'p' in r], ['done', false, false]);
+  assert.ok(!('a' in recItem(e)) && recItem(e).p === 0);
+});
+test('cleanRecs: st лише зі статусів, a лише 1; старий документ без них — як раніше', () => {
+  const x = { id: 'tt0000001', k: 'anime', t: 'A', s: 7 };
+  assert.deepEqual(cleanRecs({ items: [x] }).items[0], { id: 'tt0000001', k: 'anime', t: 'A', y: '', s: 7, n: '', r: 0 });
+  const c = o => cleanRecs({ items: [{ ...x, ...o }] }).items[0];
+  assert.equal(c({ st: 'watching' }).st, 'watching');
+  assert.ok(!('st' in c({ st: 'bad' })) && !('st' in c({ st: 3 })) && !('st' in c({ st: {} })));
+  assert.equal(c({ a: 1 }).a, 1);
+  for (const a of [true, 2, '1', 0]) assert.ok(!('a' in c({ a })));
+  assert.equal(c({ a: 1 }).p, 0);   // «не раджу» ніколи не в загальних рекомендаціях
+});
+test('знімок: статус і «не раджу» доживають до розкодування; старий масив із 7 позицій — як раніше', async () => {
+  const items = [recItem({ id: 'tt0000001', kind: 'anime', title: 'A', status: 'watching', score: 8, rec: true }),
+    recItem({ id: 'tt0000002', kind: 'series', title: 'B', status: 'dropped', anti: true })];
+  const back = await decodeRecs(await encodeRecs('Костя', items));
+  assert.deepEqual(back.items.map(x => [x.id, x.st, x.a]), [['tt0000001', 'watching', undefined], ['tt0000002', 'dropped', 1]]);
+  // без st і a масив лишається 7-позиційним, і розкодування не додає полів
+  const old = await decodeRecs(await encodeRecs('Костя', [{ id: 'tt0000003', k: 'movie', t: 'C', y: '2020', s: 5, n: 'ок', r: 7 }]));
+  assert.deepEqual(old.items[0], { id: 'tt0000003', k: 'movie', t: 'C', y: '2020', s: 5, n: 'ок', r: 7 });
+  // справжній старий payload, зроблений вручну
+  const raw = JSON.stringify({ n: 'X', i: [['tt0000004', 'anime', 'D', '', 6, '', 0]] });
+  const z = await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+  const text = Buffer.from(z).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  assert.deepEqual((await decodeRecs(text)).items[0], { id: 'tt0000004', k: 'anime', t: 'D', y: '', s: 6, n: '', r: 0 });
+});
+test('listView: список «не раджу» за зарезервованим ключем; ключ не збігається з ключами добірок', () => {
+  assert.ok(!/^[a-z0-9]{6,16}$/.test(ANTI_KEY));
+  const data = cleanRecs({ name: 'Аліса', open: true, items: [
+    { id: 'tt0000001', t: 'A' }, { id: 'tt0000002', t: 'B', a: 1, st: 'dropped' },
+    { id: 'tt0000003', t: 'C', p: 0, l: ['Нові'] }, { id: 'tt0000004', t: 'D', a: 1, l: ['Нові'] }] });
+  assert.deepEqual(listView(data, ANTI_KEY, '').items.map(x => x.id), ['tt0000002', 'tt0000004']);
+  assert.equal(listView(data, ANTI_KEY, '').anti, true);
+  assert.deepEqual(listView(data, '', '').items.map(x => x.id), ['tt0000001']);   // загальні — без «не раджу»
+  assert.deepEqual(listView(data, '', 'Нові').items.map(x => x.id), ['tt0000003', 'tt0000004']);
+  assert.deepEqual(listView({ name: 'Аліса', items: [data.items[0]] }, ANTI_KEY, ''), { missing: true, name: 'Аліса' });
+  assert.deepEqual(recsHash('u=abc&c=anti'), { uid: 'abc', key: 'anti', list: '', me: false });
+});
+test('знімок добірки пам’ятає, що з неї «раджу», а що лише в добірці (p: 0)', async () => {
+  const items = [recItem({ id: 'tt0000001', kind: 'anime', title: 'A', status: 'done', rec: true, lists: ['Вечір'] }),
+    recItem({ id: 'tt0000002', kind: 'anime', title: 'B', status: 'planned', lists: ['Вечір'] }),
+    recItem({ id: 'tt0000003', kind: 'anime', title: 'C', status: 'dropped', anti: true, lists: ['Вечір'] })];
+  const back = await decodeRecs(await encodeRecs('Костя', items, 'Вечір'));
+  assert.deepEqual(back.items.map(x => [x.id, x.p, x.a, x.st]), [['tt0000001', undefined, undefined, 'done'], ['tt0000002', 0, undefined, 'planned'], ['tt0000003', 0, 1, 'dropped']]);
+  assert.ok(!('anti' in back));
+});
+test('знімок списку «не раджу»: позначка в корені, без назви добірки, лише записи з a: 1', async () => {
+  const items = [recItem({ id: 'tt0000001', kind: 'movie', title: 'A', status: 'dropped', anti: true }),
+    recItem({ id: 'tt0000002', kind: 'movie', title: 'B', status: 'done', rec: true })];
+  const back = await decodeRecs(await encodeRecs('Костя', items, 'Вечір', true));
+  assert.equal(back.anti, true);
+  assert.ok(!('title' in back));
+  assert.deepEqual(back.items.map(x => x.id), ['tt0000001']);
+});
+test('знімок «не раджу», відкритий старим клієнтом, не стає рекомендаціями; звичайний знімок старий клієнт читає', async () => {
+  // старе розкодування з main: лише перші 7 позицій, без a в корені
+  const oldDecode = async text => {
+    const raw = await new Response(new Blob([Buffer.from(text.replace(/-/g, '+').replace(/_/g, '/'), 'base64')]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    const c = JSON.parse(raw);
+    return cleanRecs({ name: c.n, title: c.t, items: (c.i || []).map(a => ({ id: a[0], k: a[1], t: a[2], y: a[3], s: a[4], n: a[5], r: a[6] })) });
+  };
+  const anti = [recItem({ id: 'tt0000001', kind: 'movie', title: 'A', status: 'dropped', anti: true })];
+  assert.deepEqual((await oldDecode(await encodeRecs('Костя', anti, '', true))).items, []);
+  const rec = [recItem({ id: 'tt0000002', kind: 'movie', title: 'B', status: 'done', score: 9, rec: true })];
+  assert.deepEqual((await oldDecode(await encodeRecs('Костя', rec))).items.map(x => [x.id, x.s]), [['tt0000002', 9]]);
+});
+test('antiPool: лише записи з «не раджу»', () => {
+  assert.deepEqual(antiPool([{ id: 1, anti: true }, { id: 2, rec: true }, { id: 3 }]).map(e => e.id), [1]);
 });

@@ -1,6 +1,6 @@
 // Чиста логіка друзів і добірок за фільтром: без DOM і localStorage, тож
 // працює й під Node. synced.js бере звідси очищення записів.
-import { KIND_IDS, STATUS_IDS, filterSort, isId, str, half, cleanRecs } from './logic.js';
+import { KIND_IDS, STATUS_IDS, filterSort, isId, str, half, cleanRecs, ANTI_KEY } from './logic.js';
 
 export const PUBLIC_MAX = 500, LISTS_MAX = 8, FRIENDS_MAX = 100;
 
@@ -136,7 +136,7 @@ export function listDiff(entries, name, f, manual = {}) {
 // Скільки записів понад межу публікації вийде, якщо addIds отримають мітку:
 // опублікований — це рекомендований або такий, що вже в якійсь добірці.
 export function publicOver(entries, addIds) {
-  const isPub = e => e.rec || e.lists?.length;
+  const isPub = e => e.rec || e.anti || e.lists?.length;
   const add = new Set(addIds);
   const total = entries.filter(e => isPub(e) || add.has(e.id)).length;
   return Math.max(0, total - PUBLIC_MAX);
@@ -297,9 +297,10 @@ export const addList = (lists, name) => [...new Set([...(lists || []), ...(name 
 // Що з публічного документа друга справді радили мені: загальні рекомендації
 // (p !== 0) — лише коли я їх запам'ятав (kept; знімок і ще не збережений друг —
 // завжди), і тайтли з добірок, які я запам'ятав. Решта — добірки для інших.
+// «Не раджу» (a: 1) рекомендацією не буває, навіть у запам'ятаній добірці.
 export const recsFor = (friend, items) => {
   const mine = friend?.lists || [], general = !friend || friend.kind === 'snap' || !!friend.kept;
-  return (items || []).filter(x => (general && x.p !== 0) || (x.l || []).some(n => mine.includes(n)));
+  return (items || []).filter(x => x.a !== 1 && ((general && x.p !== 0) || (x.l || []).some(n => mine.includes(n))));
 };
 // Чи є що показувати з рекомендацій живого друга й чи це ввімкнено. Людина, яка
 // лише оцінила мій список, свого посилання не давала: її рекомендацій не читаємо.
@@ -317,6 +318,8 @@ export const needsKeep = (friend, listName) =>
 // документі (його переписав старий клієнт без cols, добірок понад 60) — тоді рятує назва.
 export const listHash = (uid, name = '', key = '') =>
   `#u=${uid}${name ? (key ? '&c=' + key : '') + '&l=' + encodeURIComponent(name) : ''}`;
+// Живе посилання на автоматичний список «не раджу» (ANTI_KEY у logic.js).
+export const antiHash = uid => `#u=${uid}&c=${ANTI_KEY}`;
 // Посилання на запам'ятане в друга: ключ — із його публічного документа (cols: ключ → назва).
 export const friendLink = (uid, name = '', cols = {}) =>
   listHash(uid, name, Object.keys(cols || {}).find(k => cols[k] === name));

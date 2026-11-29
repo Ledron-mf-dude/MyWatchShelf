@@ -1,5 +1,5 @@
 // Каркас застосунку: шапка, навігація, маршрути, глобальні події.
-import { esc, decodeRecs, recsHash, listView, fmtScore } from './logic.js';
+import { esc, decodeRecs, recsHash, listView, fmtScore, ANTI_KEY } from './logic.js';
 import { t, tn, setLang, getLang, LANGS } from './i18n.js';
 import { store } from './store.js';
 import { cloud } from './cloud.js';
@@ -105,7 +105,8 @@ function paintDot() {
 }
 function setTitle() {
   document.title = view.route === 'recs'
-    ? `${view.fail ? t('recs.fail.title') : view.recs?.title || (view.recs?.name ? t('title.recs.by', { name: view.recs.name }) : t('title.recs'))} · ${t('brand')}`
+    ? `${view.fail ? t('recs.fail.title') : view.recs?.anti ? (view.recs.name ? t('title.anti.by', { name: view.recs.name }) : t('title.anti'))
+      : view.recs?.title || (view.recs?.name ? t('title.recs.by', { name: view.recs.name }) : t('title.recs'))} · ${t('brand')}`
     : view.route === 'home' ? `${t('brand')} — ${t('brand.long')}` : `${t('nav.' + view.route)} · ${t('brand')}`;
 }
 // Чужий список за адресою (recsHash): { recs } або { fail } — чому його не показати.
@@ -124,7 +125,7 @@ async function loadRecs(raw) {
   if (!h.uid) return { fail: { kind: 'bad' } };   // порожній чи негодящий uid до хмари не доходить
   const v = listView(await cloud.loadPublic(h.uid), h.key, h.list);
   if (!v) return { fail: { kind: 'bad' } };
-  return v.missing ? { fail: { kind: 'nolist', name: v.name, uid: h.uid } } : { recs: { ...v, uid: h.uid, me: h.me } };
+  return v.missing ? { fail: { kind: 'nolist', name: v.name, uid: h.uid, anti: h.key === ANTI_KEY } } : { recs: { ...v, uid: h.uid, me: h.me } };
 }
 // Живий список оновлюється сам: коли вкладка знову на видноті й раз на хвилину.
 // Змінився — перемальовуємо, але не тоді, коли саме набирають коментар.

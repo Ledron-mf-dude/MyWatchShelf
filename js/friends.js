@@ -4,7 +4,7 @@
 // він не може імпортувати їх у відповідь (цикл). Розмітку віддаємо шматками
 // (replyParts), а views.js міняє на сторінці лише ті шматки, що змінились.
 import { esc, fmtScore, kindLabel, statusLabel, KIND_IDS } from './logic.js';
-import { outboxPut, outboxDrop, outboxRelease, outboxMerge, outboxPatch, outboxDone, outboxSettle, givenScores, replyItem, replyMode, replyPatch, sendList, scoreLines, openNotice, ownView, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, seenAtOf, canWrite, recsMissing, hasKept, wantsRecs, cutNote, peopleView, friendLists, sharedTitles, listHash, antiHash, replyStats, defaultName, FRIENDS_MAX } from './social.js';
+import { outboxPut, outboxDrop, outboxRelease, outboxMerge, outboxPatch, outboxDone, outboxSettle, givenScores, replyItem, replyMode, replyPatch, sendList, scoreLines, openNotice, ownView, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, seenAtOf, canWrite, recsMissing, hasKept, wantsRecs, cutNote, peopleView, friendLists, sharedTitles, friendFacts, friendCounts, listHash, antiHash, replyStats, defaultName, FRIENDS_MAX } from './social.js';
 import { t, tn } from './i18n.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
@@ -626,17 +626,36 @@ function frRow(r, cols, showAvg) {
     ${showAvg ? `<td class="fr-c avg"${r.n ? ` title="${esc(t('fr.avg.n', { n: r.n }))}"` : ''}><span class="fr-s">${r.n ? fmtScore(r.avg) : ''}</span></td>` : ''}</tr>`;
 }
 
-// Секція картки: середня й оцінки друзів цього тайтла; без жодної оцінки — нічого.
-// Та сама секція — і в перегляді тайтла, якого на полиці ще немає. Середня — лише
-// з кількох оцінок (одна повторює саму себе); моя оцінка зі списку друга — окремим рядком.
+// Секція картки одразу під «Моя оцінка»: у кого з друзів цей тайтл теж є. Згорнуто —
+// імена з оцінками одним рядком; розгорнуто — оцінка, статус, позначка й коментар
+// кожного, окремо — його оцінка мого списку, коли вона інша. Ім'я веде на сторінку
+// друга. Та сама секція — у перегляді тайтла, якого на полиці ще немає.
+let factsOpen = '';   // id тайтла, де список розгорнуто: картка перемальовується, а стан лишається
+const sc = v => (v ? fmtScore(v) : '—');
 function friendsBlock(id) {
-  const tb = social.table(), r = tb.rows.find(x => x.id === id);
-  const list = r ? tb.cols.map(c => [c, cellOf(r, c.id)]).filter(([, c]) => c && (c.s || c.n || c.rec || c.has)) : [];
+  const c = socialCache.get(), list = friendFacts({ id, friends: friends.raw(), replies: c.replies, recs: c.recs, names: c.names });
   if (!list.length) return '';
-  return `<section class="fr-card"><h3>${t('nav.friends')} <small>${r.n > 1 ? `${t('fr.avg')} ${fmtScore(r.avg)}` : ''}</small></h3>
-    ${r.given ? `<p class="fr-mine"><b>${t('fr.me')}</b><span class="fr-s">${fmtScore(r.mine)}</span>${givenMark(r)}</p>` : ''}
-    ${list.map(([f, c]) => `<p><b>${esc(colName(f))}</b>${facts(c)}</p>`).join('')}
-    <button class="more" data-act="fr-all" data-v="${esc(id)}">${t('fr.card.all')} ${icon('chevR')}</button></section>`;
+  const open = factsOpen === id, nm = f => esc(f.name || t('fr.unsigned'));
+  const brief = list.slice(0, 4).map(f => `<span>${nm(f)} <b>${sc(f.s || f.rs)}</b></span>`).join('') + (list.length > 4 ? `<span>+${list.length - 4}</span>` : '');
+  // моя оцінка зі списку друга, коли на полиці її немає — щоб було з чим порівняти
+  const given = store.get(id)?.score ? 0 : ownOf(givenScores(outbox.all()), id) || 0;
+  const mark = m => (m ? `<span class="badge ${m} static">${t(m === 'rec' ? 'fr.rec' : 'fr.anti')}</span>` : '');
+  const row = f => `<li><p><a href="#/friends/${esc(f.fid)}">${nm(f)}</a><b class="fr-s">${sc(f.s || f.rs)}</b>${f.st ? `<span class="fr-st"><i class="dot st-${f.st}"></i>${statusLabel(f.st)}</span>` : ''}${mark(f.mark)}</p>
+      ${f.n ? `<blockquote>${esc(f.n)}</blockquote>` : ''}
+      ${(f.rs && f.s && f.rs !== f.s) || f.rn ? `<p class="fr-rep">${t('fr.rep')}${f.rs && f.rs !== f.s ? ` <b>${fmtScore(f.rs)}</b>` : ''}${f.rn ? ` — ${t('quote', { x: esc(f.rn) })}` : ''}</p>` : ''}</li>`;
+  return `<section class="fr-card ${open ? 'open' : ''}"><button class="fr-sum" data-act="fr-facts" data-v="${esc(id)}" aria-expanded="${open}">
+      <h3>${t('nav.friends')} <small>${list.length}</small></h3><span class="fr-brief">${brief}</span>${icon('chevR')}</button>
+    <div class="fr-facts">${given ? `<p class="fr-mine"><b>${t('fr.me')}</b><span class="fr-s">${fmtScore(given)}</span>${givenMark({ given: true })}</p>` : ''}<ul>${list.map(row).join('')}</ul></div></section>`;
+}
+// Значок на плитці бібліотеки: у скількох друзів цей тайтл теж є. Рахуємо раз на малювання.
+let countsMemo = null;
+export function friendCount(id) {
+  if (!countsMemo) {
+    const c = socialCache.get();
+    countsMemo = friendCounts({ friends: friends.raw(), replies: c.replies, recs: c.recs });
+    queueMicrotask(() => { countsMemo = null; });
+  }
+  return countsMemo.get(id) || 0;
 }
 setCardExtra(friendsBlock);
 
@@ -794,6 +813,13 @@ Object.assign(friendActions, {
     friends.save(v, { uid: v, name, kind: 'live', follow: false, kept: false, friend: false, hide: true, added: was?.added || Date.now(), lists: [] });
     manageDone();
     toast(t('fr.muted', { name: name || t('fr.unsigned') }), { label: t('restore'), action: () => { friends.save(v, { hide: false }); manageDone(); } });
+  },
+  // Розгорнути / згорнути друзів у картці: на місці, без перемальовування картки.
+  'fr-facts': (v, el) => {
+    factsOpen = factsOpen === v ? '' : v;
+    el.closest('.fr-card').classList.toggle('open', factsOpen === v);
+    el.setAttribute('aria-expanded', String(factsOpen === v));
+    return 'keep';
   },
   'fr-note': (v, el) => { el.setAttribute('aria-expanded', String(el.classList.toggle('open'))); },
   // «Усі оцінки» з картки: закриваємо її й показуємо рядок цього тайтла без фільтрів.

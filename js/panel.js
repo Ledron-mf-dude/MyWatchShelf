@@ -147,6 +147,7 @@ function cardHtml(e) {
     <section><div class="status-seg">${STATUS_IDS.map(v =>
       `<button class="st-${v} ${e.status === v ? 'on' : ''}" data-act="set-status" data-v="${v}" aria-pressed="${e.status === v}"><i class="dot st-${v}"></i>${statusLabel(v)}</button>`).join('')}</div></section>
     ${scoreHtml(e)}
+    ${ui.cardExtra?.(e.id) || ''}
     ${e.type === 'series' ? progressHtml(e) : ''}
     <section><h3>${t('card.link')}</h3>
       <div class="linkrow"><label class="field wide">${icon('link')}<input type="url" data-field="url" placeholder="${t('card.link.ph')}" value="${esc(e.url)}"></label>
@@ -157,7 +158,6 @@ function cardHtml(e) {
         <button class="chip reset" data-act="list-new">${icon('plus')}${t('list.new')}</button></div>
       ${e.lists?.length ? `<p class="muted small mt">${t('lists.note')}</p>` : ''}
     </section>
-    ${ui.cardExtra?.(e.id) || ''}
     <section><h3>${t('card.note')}</h3><textarea class="inp" data-field="note" rows="3" placeholder="${t('card.note.ph')}">${esc(e.note)}</textarea></section>
     <section><h3>${t('card.about')}</h3>${aboutHtml(m).trim() || `<p class="muted">${e.metaAt ? t('no.plot') : t('loading.plot')}</p>`}
       <div class="kind-row"><span>${t('type')}</span>${KIND_IDS.map(v => `<button class="chip ${e.kind === v ? 'on' : ''}" data-act="set-kind" data-v="${v}" aria-pressed="${e.kind === v}">${kindLabel(v)}</button>`).join('')}</div></section>

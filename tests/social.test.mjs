@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { makeSynced, defId } from '../js/synced.js';
 import * as social from '../js/social.js';
 import { sanitize, filterSort } from '../js/logic.js';
-import { cleanListFilter, isEmptyFilter, listDiff, publicOver, cleanListDef, cleanReply, cleanFriend, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, SKEW, replyItem, replyMode, shelfScores, returnHash, cleanPrefs, isUid, replyPatch, replyWrite, recsMissing, publishOpen, seenAtOf, canWrite, sendList, scoreLines, cleanReplyMem, openNotice, ownView, defaultName, nameStep, cleanFollower, friendLists, sharedTitles, peopleView, markOfItem, listVis, pubItem, publishReady } from '../js/social.js';
+import { cleanListFilter, isEmptyFilter, listDiff, publicOver, cleanListDef, cleanReply, cleanFriend, snapId, friendTable, newReplyAuthors, unseenCount, seenStamp, SKEW, replyItem, replyMode, shelfScores, returnHash, cleanPrefs, isUid, replyPatch, replyWrite, recsMissing, publishOpen, seenAtOf, canWrite, sendList, scoreLines, cleanReplyMem, openNotice, ownView, defaultName, nameStep, friendFacts, friendCounts, cleanFollower, friendLists, sharedTitles, peopleView, markOfItem, listVis, pubItem, publishReady } from '../js/social.js';
 
 test('synced: свіжіше перемагає, видалене лишається міткою', () => {
   const s = makeSynced('t1', r => (typeof r?.id === 'string' ? r : null));
@@ -962,4 +962,22 @@ test('peopleView: друзі, ті, хто додав мене, і ті, хто 
   assert.deepEqual(v.hidden.map(h => h.id).sort(), ['gone', 'muted']);
   assert.deepEqual(cleanFollower({ name: '  Бо  ', at: 5, junk: 1 }, 100), { name: 'Бо', at: 5 });
   assert.equal(cleanFollower(null), null);
+});
+
+test('friendFacts і friendCounts: що друзі думають про тайтл', () => {
+  const friends = [F('oleh', { friend: true, name: 'Олег' }), F('vika'), F('constructor', { friend: true, name: 'А' }), F('ira', { friend: true, name: 'Іра' }),
+    cleanFriend({ id: 's00000001', kind: 'snap', name: 'Знімок', items: [{ id: 'tt0000001', s: 6 }] })];
+  const replies = { oleh: R('Олег', { tt0000001: { s: 7, n: 'ок' } }), vika: R('Віка', { tt0000001: { s: 5 } }), ira: R('Іра', { tt0000002: { s: 4 } }) };
+  const recs = { oleh: [{ id: 'tt0000001', s: 9, st: 'done', n: 'еталон' }, { id: 'tt0000003', s: 3, p: 0, a: 1 }], ira: [{ id: 'tt0000001', s: 0, p: 0, l: ['Плани'], st: 'planned' }] };
+  const facts = id => friendFacts({ id, friends, replies, recs, names: { oleh: 'Олег Н.' } });
+  assert.deepEqual(facts('tt0000001'), [
+    { fid: 's00000001', name: 'Знімок', s: 6, st: '', mark: 'rec', n: '', rs: 0, rn: '' },
+    { fid: 'ira', name: 'Іра', s: 0, st: 'planned', mark: '', n: '', rs: 0, rn: '' },
+    { fid: 'oleh', name: 'Олег Н.', s: 9, st: 'done', mark: 'rec', n: 'еталон', rs: 7, rn: 'ок' }]);
+  assert.deepEqual(facts('tt0000003').map(f => [f.fid, f.mark]), [['oleh', 'anti']]);
+  assert.deepEqual(facts('tt0000002').map(f => [f.fid, f.s, f.rs]), [['ira', 0, 4]]);   // лише оцінив мій список
+  assert.deepEqual(facts('constructor'), []);
+  assert.deepEqual(facts('tt0000009'), []);
+  const n = friendCounts({ friends, replies, recs });
+  assert.deepEqual([n.get('tt0000001'), n.get('tt0000002'), n.get('tt0000003'), n.get('tt0000009')], [3, 1, 1, undefined]);   // Віка не друг — не рахується
 });

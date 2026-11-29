@@ -468,6 +468,31 @@ export function peopleView({ friends, replies, followers, recs, cols, names, ent
   return { friends: list, followers: added, raters, hidden };
 }
 
+// Що друзі думають про тайтл: із публічного запису друга — його оцінка, статус,
+// позначка й коментар (s, st, mark, n); з його відповіді на мій список — rs, rn.
+// Лише друзі, додані кнопкою, і лише ті, в кого про цей тайтл щось є; за іменем.
+const factsOf = (f, id, replies, recs, names) => {
+  const x = (f.kind === 'snap' ? f.items || [] : own(recs, f.id) || []).find(i => i.id === id);
+  const rep = f.kind === 'live' ? own(replies, f.uid) : null, a = rep ? own(rep.items || {}, id) : null;
+  if (!x && !a) return null;
+  return { fid: f.id, name: own(names || {}, f.id) || rep?.name || f.name, s: x?.s || 0, st: x?.st || '', mark: markOfItem(x), n: x?.n || '', rs: a?.s || 0, rn: a?.n || '' };
+};
+const realFriends = friends => liveFriends(friends).filter(f => f.friend).slice(0, FRIENDS_MAX);
+export function friendFacts({ id, friends, replies, recs, names }) {
+  return realFriends(friends).map(f => factsOf(f, id, replies, recs, names)).filter(Boolean)
+    .sort((a, b) => !a.name - !b.name || a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.fid.localeCompare(b.fid));
+}
+// Для плиток бібліотеки: тайтл → у скількох друзів про нього щось є.
+export function friendCounts({ friends, replies, recs }) {
+  const n = new Map();
+  for (const f of realFriends(friends)) {
+    const rep = f.kind === 'live' ? own(replies, f.uid) : null;
+    const ids = new Set([...(f.kind === 'snap' ? f.items || [] : own(recs, f.id) || []).map(x => x.id), ...Object.keys(rep?.items || {})]);
+    for (const id of ids) n.set(id, (n.get(id) || 0) + 1);
+  }
+  return n;
+}
+
 // Автори відповідей, яких у сховищі ще не було: мітка видалення теж «є»,
 // інакше видалений друг повертався б, щойно відповість знову.
 export function newReplyAuthors(friends, replies) {

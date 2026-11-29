@@ -9,7 +9,7 @@ import { t, tn } from './i18n.js';
 import * as catalog from './meta.js';
 import { store } from './store.js';
 import { cloud } from './cloud.js';
-import { replyParts } from './friends.js';
+import { replyParts, friendCount } from './friends.js';
 import { visChip, listPriv, ANTI_LIST } from './panel.js';
 import { $, app, icon, ph, remember, dropdown, selects } from './ui.js';
 
@@ -28,12 +28,12 @@ const count = (key, n) => `${n} ${tn(key, n)}`;
 
 // ── картки ────────────────────────────────────────────────────────
 export function entryCard(e, { rank = 0 } = {}) {
-  const pct = progressPct(e), url = safeUrl(e.url), m = e.meta || {};
+  const pct = progressPct(e), url = safeUrl(e.url), m = e.meta || {}, fc = friendCount(e.id);
   return `<article class="pc" data-id="${e.id}" data-act="open" tabindex="0" role="button" aria-label="${esc(e.title)}">
     ${rank ? `<span class="rank" aria-hidden="true">${rank}</span>` : ''}
     <div class="pc-body">
       <div class="pc-img">${ph(e.id, e.title, 'medium', 'fill')}
-        <span class="pc-top">${e.score ? `<b class="badge score">${icon('starFill')}${fmtScore(e.score)}</b>` : ''}${e.rec ? `<b class="badge rec">${t('badge.rec')}</b>` : ''}${e.anti ? `<b class="badge anti">${t('badge.anti')}</b>` : ''}</span>
+        <span class="pc-top">${e.score ? `<b class="badge score">${icon('starFill')}${fmtScore(e.score)}</b>` : ''}${e.rec ? `<b class="badge rec">${t('badge.rec')}</b>` : ''}${e.anti ? `<b class="badge anti">${t('badge.anti')}</b>` : ''}${fc ? `<b class="badge frn" title="${t('fr.tile', { n: fc })}" aria-label="${t('fr.tile', { n: fc })}">${icon('user')}${fc}</b>` : ''}</span>
         ${m.imdb ? `<span class="badge imdb">IMDb ${fmtRating(m.imdb)}</span>` : ''}
         <div class="pc-acts">
           ${url ? `<a class="rb solid" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${t('watch')}" aria-label="${t('watch')}">${icon('play')}</a>` : ''}

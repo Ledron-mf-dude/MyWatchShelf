@@ -352,6 +352,7 @@ const D = {
   'fr.list.rec': ['Recommends', 'Радить'], 'fr.list.anti': ['Doesn’t recommend', 'Не радить'], 'fr.anti': ['Doesn’t recommend', 'Не радить'],
   'fr.shared': ['Titles you both have', 'Спільні тайтли'],
   'fr.page.rated': ['Rated your lists: {n}', 'Оцінки твоїх списків: {n}'], 'fr.page.rated.go': ['Show', 'Показати'],
+  'fr.tile': ['Friends who have it: {n}', 'Є у друзів: {n}'], 'fr.rep': ['rated in your list:', 'оцінка в твоєму списку:'],
   'fr.card.all': ['All scores', 'Усі оцінки'],
   'fr.keep': ['Add to friends', 'Додати в друзі'],
   'fr.keep.hint': ['You will see all public lists of this person in Friends, and their scores in your title cards. They will see that you added them.', 'У «Друзях» з’являться всі публічні списки цієї людини, а її оцінки — у картках твоїх тайтлів. Вона побачить, що вона в тебе в друзях.'],

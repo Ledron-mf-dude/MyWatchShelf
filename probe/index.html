@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Проба входу">
+<meta name="theme-color" content="#101413">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icon-192.png">
+<title>Проба входу й Диска</title>
+<!-- Тимчасова тестова сторінка (проба 6а). Не частина застосунку: окрема адреса, власні ключі
+     у сховищі (probe.*), Firestore не чіпає. Після проби теку probe/ прибрати. -->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 16px max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: #101413; color: #e8ece9; font: 16px/1.45 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 22px 0 8px; color: #9ad1b4; }
+  p { margin: 6px 0; } small, .dim { color: #9aa5a0; }
+  button { display: block; width: 100%; min-height: 48px; margin: 8px 0; padding: 10px 14px; border-radius: 10px; border: 1px solid #3a4742;
+    background: #1c2421; color: inherit; font: inherit; text-align: left; }
+  button:active { background: #26322d; } button.danger { border-color: #7a3b3b; }
+  input[type=text] { width: 100%; box-sizing: border-box; min-height: 44px; padding: 8px 10px; border-radius: 8px; border: 1px solid #3a4742; background: #151b19; color: inherit; font: inherit; }
+  label { display: block; margin: 8px 0; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #0a0d0c; border: 1px solid #26322d; border-radius: 10px; padding: 12px; font: 13px/1.5 ui-monospace, Consolas, monospace; margin: 8px 0; }
+  #status { border-color: #3a4742; }
+  main { max-width: 720px; margin: 0 auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Проба входу й Диска</h1>
+  <p class="dim">Тестова сторінка. Справжніх даних не читає й не пише; у приховану теку застосунку на Диску кладе один файл <code>ovion-probe.json</code>, який видаляється кнопкою внизу.</p>
+
+  <pre id="status" aria-live="polite"></pre>
+
+  <label>Назва пристрою для звіту
+    <input type="text" id="device" maxlength="40" placeholder="напр. iPhone, з головного екрана">
+  </label>
+
+  <h2>1. Вхід переходом сторінки</h2>
+  <label><input type="checkbox" id="withId" checked> просити й id_token (потрібен Firebase)</label>
+  <button data-act="login">1а. Увійти переходом (id_token + токен Диска)</button>
+  <button data-act="firebase">1б. Передати id_token у Firebase</button>
+  <button data-act="write">1в. Диск: записати тестовий файл</button>
+  <button data-act="read">1г. Диск: прочитати тестовий файл (що записали інші пристрої)</button>
+
+  <h2>2. Тихе оновлення</h2>
+  <button data-act="silent">2. Оновити токен без запитань (prompt=none)</button>
+
+  <h2>3. Бібліотека Google (спливне вікно)</h2>
+  <button data-act="gis">3а. Токен через спливне вікно (зі згодою)</button>
+  <button data-act="gis-silent">3б. Токен через спливне вікно, тихо (prompt: '')</button>
+
+  <h2>4. Життя токена</h2>
+  <button data-act="check">4. Перевірити токен зараз</button>
+  <label><input type="checkbox" id="auto"> перевіряти щохвилини, доки сторінка відкрита (запише, коли токен помер)</label>
+
+  <h2>5. Інший клієнт того самого проєкту</h2>
+  <label>ID другого клієнта (…apps.googleusercontent.com)
+    <input type="text" id="client2" autocomplete="off" autocapitalize="off" spellcheck="false">
+  </label>
+  <label><input type="checkbox" id="useClient2"> входити другим клієнтом</label>
+
+  <h2>Завершення</h2>
+  <button data-act="delete" class="danger">Видалити тестовий файл з Диска</button>
+  <button data-act="copy">Скопіювати звіт</button>
+  <button data-act="clear">Очистити звіт</button>
+  <button data-act="wipe" class="danger">Стерти все, що проба зберегла на цьому пристрої</button>
+
+  <h2>Звіт</h2>
+  <pre id="log" aria-live="polite"></pre>
+</main>
+<script type="module" src="probe.js"></script>
+</body>
+</html>

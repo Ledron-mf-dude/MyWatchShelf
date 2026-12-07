@@ -1,7 +1,7 @@
 // node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickMode, parseReturn, hasDriveScope, tokenFresh, maySilent, jwtSub, jwtClaim, sameAccount, parseFile, fileBody, needsUpload, covered, pickDuplicates, byName, enabledFor, legacyOpen, storedMode, withoutMarker, hasMarker, headerState } from '../js/drivesync.js';
+import { pickMode, parseReturn, hasDriveScope, tokenFresh, maySilent, jwtSub, jwtClaim, sameAccount, parseFile, fileBody, needsUpload, covered, pickDuplicates, byName, enabledFor, legacyOpen, storedMode, withoutMarker, hasMarker, headerState, fallbackMode, canSaveMode } from '../js/drivesync.js';
 
 test('pickMode: порядок правил', () => {
   const base = { rollback: false, enabled: true, legacyOpen: true, stored: '', hasToken: false, firestoreHasData: true, marker: false };
@@ -21,6 +21,34 @@ test('storedMode: лише свій запис і відомий режим', ()
   assert.equal(storedMode({ uid: 'u2', mode: 'drive' }, 'u1'), '');        // інша людина
   assert.equal(storedMode({ uid: 'u1', mode: 'migrate' }, 'u1'), '');
   for (const bad of [null, undefined, 'drive', 7, []]) assert.equal(storedMode(bad, 'u1'), '');
+});
+
+test('fallbackMode: збережений режим не міняється, без нього — за відомим станом', () => {
+  const data = { firestoreHasData: true, marker: false };
+  for (const legacyOpen of [true, false]) {
+    assert.deepEqual(fallbackMode({ stored: 'drive', known: data, legacyOpen }), { mode: 'drive', save: false });
+    assert.deepEqual(fallbackMode({ stored: 'local', known: data, legacyOpen }), { mode: 'local', save: false });
+    assert.deepEqual(fallbackMode({ stored: 'local', known: null, legacyOpen }), { mode: 'local', save: false });
+  }
+  assert.deepEqual(fallbackMode({ stored: 'legacy', known: data, legacyOpen: true }), { mode: 'legacy', save: false });
+  // Після дати вимкнення legacy не синхронізується, але збережене не переписуємо.
+  assert.deepEqual(fallbackMode({ stored: 'legacy', known: null, legacyOpen: false }), { mode: 'local', save: false });
+  // Без збереженого, стан відомий.
+  assert.deepEqual(fallbackMode({ stored: '', known: data, legacyOpen: true }), { mode: 'legacy', save: true });
+  assert.deepEqual(fallbackMode({ stored: '', known: data, legacyOpen: false }), { mode: 'local', save: true });
+  assert.deepEqual(fallbackMode({ stored: '', known: { firestoreHasData: true, marker: true }, legacyOpen: true }), { mode: 'local', save: true });
+  assert.deepEqual(fallbackMode({ stored: '', known: { firestoreHasData: false, marker: false }, legacyOpen: true }), { mode: 'local', save: true });
+  // Нічого не відомо (офлайн чи крок 1 не вдався).
+  assert.deepEqual(fallbackMode({ stored: '', known: null, legacyOpen: true }), { mode: 'legacy', save: false });
+  assert.deepEqual(fallbackMode({ stored: '', known: null, legacyOpen: false }), { mode: 'local', save: false });
+});
+
+test('canSaveMode: local не перезаписує drive', () => {
+  assert.equal(canSaveMode('drive', 'local'), false);
+  assert.equal(canSaveMode('drive', 'drive'), true);
+  assert.equal(canSaveMode('legacy', 'local'), true);
+  assert.equal(canSaveMode('', 'local'), true);
+  assert.equal(canSaveMode('local', 'drive'), true);
 });
 
 test('позначка переходу не потрапляє в prefs', () => {

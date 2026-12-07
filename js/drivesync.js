@@ -36,6 +36,24 @@ export function pickMode({ rollback, enabled, legacyOpen, stored, hasToken, fire
   return 'local';
 }
 
+// Режим, коли вибрати за станом Firestore не вийшло: перенесення не вдалось або
+// сервер не відповів. known — { firestoreHasData, marker } зі справжнього читання
+// або null. save — чи записати режим (лише коли збереженого не було, а стан відомий).
+// Після дати вимкнення legacy не синхронізується: тоді local, нічого не записуючи.
+export function fallbackMode({ stored, known, legacyOpen }) {
+  if (stored === 'drive' || stored === 'local') return { mode: stored, save: false };
+  if (stored === 'legacy') return { mode: legacyOpen ? 'legacy' : 'local', save: false };
+  if (!known) return { mode: legacyOpen ? 'legacy' : 'local', save: false };
+  const mode = pickMode({ rollback: false, enabled: true, legacyOpen, stored: '', hasToken: false, ...known });
+  return { mode, save: true };
+}
+
+// Чи можна записати режим next поверх збереженого: хто вже перейшов на Диск, лишається
+// там — local (напр. з сусідньої вкладки, що побачила позначку) його не перезаписує.
+export function canSaveMode(stored, next) {
+  return !(stored === 'drive' && next === 'local');
+}
+
 // Збережений режим пристрою (mws.personal = { uid, mode }); запис іншої людини
 // чи щось незрозуміле — '' (режиму немає).
 export function storedMode(rec, uid) {

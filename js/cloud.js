@@ -10,7 +10,8 @@ import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synce
 import { cleanRecs, listNames } from './logic.js';
 import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
 import { parseReturn, hasDriveScope, jwtSub, jwtClaim, sameAccount, enabledFor, SCOPE,
-  pickMode, legacyOpen, tokenFresh, storedMode, withoutMarker, hasMarker, headerState, MARKER } from './drivesync.js';
+  pickMode, legacyOpen, tokenFresh, storedMode, withoutMarker, hasMarker, headerState, MARKER,
+  fallbackMode, canSaveMode } from './drivesync.js';
 import { drive } from './drive.js';
 import { t, getLang } from './i18n.js';
 
@@ -228,8 +229,13 @@ const ref = (c, id) => c.fs.doc(c.db, 'users', cloud.user.uid, 'entries', id);
 const plain = x => JSON.parse(JSON.stringify(x));
 
 async function push(entry) {
+  const my = userGen;
   try { const c = await sdk(); await c.fs.setDoc(ref(c, entry.id), plain(entry)); }
-  catch (e) { console.warn('не записалось у хмару', e); set('error'); }
+  catch (e) {
+    console.warn('не записалось у хмару', e);
+    // Шапку чіпаємо, лише поки той самий вхід і досі legacy: інакше стан веде Диск чи local.
+    if (my === userGen && cloud.mode === 'legacy') set('error');
+  }
 }
 // друзі, фільтри добірок і налаштування — колекції поруч з entries
 const SYNCED = [['friends', friends], ['listdefs', listdefs], ['prefs', prefs]];
@@ -248,7 +254,7 @@ async function pushMeta(entry) {
 
 function onUser(c, u) {
   const my = ++userGen;
-  cloud.mode = ''; cloud.moved = false;
+  cloud.mode = ''; cloud.moved = false; cloud.moveFailed = false;
   stopPersonal();
   syncedNow = new Set();   // нова людина — чекаємо її перших знімків наново
   if (!u) {
@@ -291,7 +297,11 @@ let userGen = 0;   // росте на кожен onUser: продовження 
 // sub акаунта Google, яким увійшли у Firebase (для перевірки, чий токен Диска).
 const googleSub = u => u?.providerData?.find(p => p?.providerId === 'google.com')?.uid || '';
 const readMode = uid => { try { return storedMode(JSON.parse(localStorage.getItem(MODE)), uid); } catch { return ''; } };
-const saveMode = (uid, mode) => { try { localStorage.setItem(MODE, JSON.stringify({ uid, mode })); } catch { /* нічого */ } };
+// localStorage спільний для вкладок: local поверх уже збереженого drive не пишемо.
+const saveMode = (uid, mode) => {
+  if (!canSaveMode(readMode(uid), mode)) return;
+  try { localStorage.setItem(MODE, JSON.stringify({ uid, mode })); } catch { /* нічого */ }
+};
 const PERSONAL_COLS = ['entries', ...SYNCED.map(([n]) => n)];
 const storeOf = name => (name === 'entries' ? store : SYNCED.find(([n]) => n === name)[1]);
 // Знімок колекції → записи; із prefs позначку переходу відкидаємо.
@@ -330,10 +340,12 @@ async function choose(c, u, my, again = false) {
     } catch (e) {
       if (!live()) return;
       console.warn('режим', e);
-      // Без мережі режим не міняємо: збережений або legacy; ще раз — коли мережа зʼявиться.
+      // Без мережі режим не міняємо: збережений або legacy (після дати вимкнення — local,
+      // не записуючи); ще раз — коли мережа зʼявиться.
       if (!again) addEventListener('online', () => { if (live()) choose(c, u, my, true); }, { once: true });
       if (again) return;
-      return stored === 'local' ? startLocal(u, false) : startLegacy(c, u, true);
+      const fb = fallbackMode({ stored, known: null, legacyOpen: legacyOpen(P, now) });
+      return fb.mode === 'local' ? startLocal(u, false, fb.save) : startLegacy(c, u, true);
     }
   }
   const mode = pickMode({ rollback: false, enabled, legacyOpen: legacyOpen(P, now), stored, hasToken, firestoreHasData, marker });
@@ -347,9 +359,9 @@ async function choose(c, u, my, again = false) {
   startLegacy(c, u, true);
 }
 
-function startLocal(u, moved) {
+function startLocal(u, moved, save = true) {
   cloud.mode = 'local'; cloud.moved = moved;
-  saveMode(u.uid, 'local');
+  if (save) saveMode(u.uid, 'local');
   set('local');
   schedulePublish();   // стан особистого відомий одразу — він увесь на пристрої
 }
@@ -392,11 +404,12 @@ async function migrate(c, u, my, ctx) {
       marker: hasMarker(snaps[PERSONAL_COLS.indexOf('prefs')].docs.map(d => d.data())),
     };
     PERSONAL_COLS.forEach((name, i) => storeOf(name).applyRemote(recs[i]));
-    // 2. Звірка з Диском: файли могли вже створити з іншого пристрою.
-    await drive.start(u.uid);
+    // 2. Звірка з Диском: файли могли вже створити з іншого пристрою. Перший обхід
+    // сеансу завантажує кожен файл, зливає й пише все, чого на Диску бракує, — окремий
+    // syncNow тут не потрібен; добирає залишки повтор у кроці 3.
+    const first = await drive.start(u.uid);
     if (!live()) return;
-    if (!(await drive.syncNow())) throw new Error('звірка');
-    if (!live()) return;
+    if (!first) throw new Error('звірка');
     // 3. Перевірка: кожен запис пристрою вже на Диску; до трьох спроб.
     let ok = false;
     for (let i = 0; i < 3 && !ok; i++) {
@@ -412,20 +425,22 @@ async function migrate(c, u, my, ctx) {
     drive.stop();
     cloud.moveFailed = true;
     // Збережений режим не міняємо; без нього — що скаже pickMode за справжнім станом
-    // Firestore, а коли й він невідомий (крок 1 не вдався) — legacy, не записуючи.
-    const back = ctx.stored || (known ? pickMode({ rollback: false, enabled: true, legacyOpen: ctx.legacyOpen,
-      stored: '', hasToken: false, ...known }) : 'legacy');
-    if (back === 'local') return startLocal(u, !!known?.marker);
-    if (!ctx.stored && known) saveMode(u.uid, 'legacy');
+    // Firestore, а коли й він невідомий (крок 1 не вдався) — legacy (або local після
+    // дати вимкнення), не записуючи.
+    const fb = fallbackMode({ stored: ctx.stored, known, legacyOpen: ctx.legacyOpen });
+    if (fb.mode === 'local') return startLocal(u, !!known?.marker, fb.save);
+    if (fb.mode === 'drive') return startDrive(c, u, my);   // сюди не доходить: migrate лише без збереженого drive
+    if (fb.save) saveMode(u.uid, 'legacy');
     return startLegacy(c, u, true);
   }
+  // Режим — раніше за позначку: сусідня вкладка, що побачить позначку, має застати drive.
+  cloud.mode = 'drive'; cloud.moved = false;
+  saveMode(u.uid, 'drive');
   // 4. Позначка для інших пристроїв — «як вийде», і лише доки legacy ще живий.
   if (ctx.legacyOpen) {
     c.fs.setDoc(c.fs.doc(c.db, 'users', u.uid, 'prefs', MARKER), { id: MARKER, mode: 'drive', updated: Date.now() })
       .catch(e => console.warn('позначка', e));
   }
-  cloud.mode = 'drive'; cloud.moved = false;
-  saveMode(u.uid, 'drive');
   set(headerState(drive.state));
   schedulePublish();
 }
@@ -466,6 +481,9 @@ function startLegacy(c, u, watch) {
       // Інший пристрій переніс особисте на Диск: сюди більше не пишемо, чекаємо дозволу.
       if (watch && name === 'prefs' && !personal().rollback && hasMarker(snap.docs.map(d => d.data()))) {
         stopPersonal();
+        // Перенесла сусідня вкладка цього ж пристрою (режим і токен у спільному
+        // localStorage) — ця теж іде на Диск; інакше чекаємо дозволу тут.
+        if (readMode(u.uid) === 'drive') return startDrive(c, u, userGen);
         return startLocal(u, true);
       }
       // Знімок із кешу (без мережі він порожній) станом хмари не вважаємо: і

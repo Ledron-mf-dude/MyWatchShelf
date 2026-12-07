@@ -1035,3 +1035,25 @@ test('Диск: рядок меню, стан, повідомлення про �
   assert.match(untilDate('2027-03-01', 'en'), /1 March 2027/);
   assert.match(untilDate('2027-03-01', 'uk'), /^1 березня 2027/);
 });
+
+test('Диск: вхід після вікна-пояснення і клавіші діалогу', () => {
+  const { signinWith, dialogKey } = social;
+  // вікна не було — вхід без Диска (і після аварійного повернення теж)
+  assert.deepEqual(signinWith(false, undefined), { drive: false });
+  assert.deepEqual(signinWith(true, true), { drive: true });
+  assert.deepEqual(signinWith(true, false), { drive: false });
+  assert.equal(signinWith(true, null), null);   // Esc чи тло — не входимо
+  // Enter означає ту кнопку, що у фокусі
+  assert.equal(dialogKey('Enter', 'ok'), 'ok');
+  assert.equal(dialogKey('Enter', 'cancel'), 'cancel');
+  assert.equal(dialogKey('Enter', 'button'), 'click');
+  assert.equal(dialogKey('Enter', 'field'), 'ok');
+  assert.equal(dialogKey('Enter', 'field', false), 'ok');
+  assert.equal(dialogKey('Enter', 'textarea'), '');
+  assert.equal(dialogKey('Enter', 'other'), 'ok');
+  assert.equal(dialogKey('Enter', 'other', false), '');
+  assert.equal(dialogKey('Escape', 'ok'), 'dismiss');
+  assert.equal(dialogKey('Escape', 'textarea', false), 'dismiss');
+  assert.equal(dialogKey(' ', 'cancel'), '');
+  assert.equal(dialogKey('a', 'field'), '');
+});

@@ -74,13 +74,14 @@ export const cloud = {
   // автоматичний тихий перехід не йде. Функцію дає app.js: про інтерфейс cloud.js не знає.
   busy: () => false,
   // Перемикачі нової схеми для меню й вікна-пояснення (лише читання). offer — схема може
-  // стосуватись і того, хто ще не ввійшов ('all' або ?drive=1); enabled — увімкнена тому,
-  // хто ввійшов, і не повернута назад; until — дата вимкнення старого режиму ('' — немає).
+  // стосуватись і того, хто ще не ввійшов ('all' або ?drive=1), і не повернута назад;
+  // enabled — увімкнена тому, хто ввійшов, і не повернута назад; until — дата вимкнення
+  // старого режиму ('' — немає).
   scheme() {
     const P = personal();
     let ask = false;
     try { ask = sessionStorage.getItem(ASK) === '1'; } catch { /* нічого */ }
-    return { offer: P.driveFor === 'all' || ask, enabled: !!cloud.user && !P.rollback && enabledFor(P, cloud.user.uid), until: String(P.legacyUntil || '') };
+    return { offer: !P.rollback && (P.driveFor === 'all' || ask), enabled: !!cloud.user && !P.rollback && enabledFor(P, cloud.user.uid), until: String(P.legacyUntil || '') };
   },
   init, signIn, refreshDrive, signOut, loadPublic, publishNow, setName,
   sendReply, loadReply, loadReplies, watchReplies, deleteReply,

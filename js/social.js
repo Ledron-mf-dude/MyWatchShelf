@@ -337,6 +337,27 @@ export const lockNote = (mode, drive) => {
 export const moveAsk = ({ mode, enabled, moveFailed, asked, uid, state, route, busy }) =>
   mode === 'legacy' && !!enabled && !moveFailed && !!uid && asked !== uid && state === 'synced' && route !== 'recs' && !busy;
 
+// Вхід після вікна-пояснення. offer — вікно показували; answer — що відповіли: true —
+// «Продовжити з Google», false — «Не зараз», null — закрили (Esc, тло). null у відповідь —
+// не входити зовсім; інакше — аргумент для cloud.signIn. Без вікна Диск не просимо явно:
+// так і після аварійного повернення вхід не покаже екран дозволу, про який не пояснили.
+export const signinWith = (offer, answer) => (!offer ? { drive: false } : answer === null ? null : { drive: answer === true });
+
+// Що робить клавіша в діалозі. focus — що в фокусі: 'ok' / 'cancel' (головна кнопка й
+// «Скасувати»), 'button' (інша кнопка), 'field' (поле вводу), 'textarea', 'other' (решта,
+// зокрема саме вікно чи сторінка за ним). enterOk — чи Enter поза кнопкою й полем означає
+// головну кнопку (так у звичайних діалогах; вікно, головна кнопка якого веде геть зі
+// сторінки, його вимикає). Відповідь: 'ok' | 'cancel' | 'dismiss' (Esc) | 'click' |
+// '' (нічого не робити, хай клавіша йде своїм шляхом).
+export function dialogKey(key, focus, enterOk = true) {
+  if (key === 'Escape') return 'dismiss';
+  if (key !== 'Enter' || focus === 'textarea') return '';
+  if (focus === 'ok' || focus === 'cancel') return focus;
+  if (focus === 'button') return 'click';
+  if (focus === 'field') return 'ok';
+  return enterOk ? 'ok' : '';
+}
+
 // Дата вимкнення старого режиму мовою інтерфейсу ('' — дати немає чи вона не
 // розбирається). Дата з config.js — день за UTC, тож і показуємо її за UTC.
 export function untilDate(until, lang) {

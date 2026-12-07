@@ -13,7 +13,7 @@ import {
 import { renderCalendar, pickActions, wrapActions } from './extras.js';
 import { replyActions, friendActions, loadReplyState, leaveReplies, refreshReplies, flushReplies, resendReplies, replayOutbox, takeScore, keepOffer, ownPreview, social, renderFriends, setFriendPage } from './friends.js';
 import { renderShare, shareActions } from './shared.js';
-import { goneStep, nameStep, defaultName, driveRow, stateKey, moveAsk, untilDate } from './social.js';
+import { goneStep, nameStep, defaultName, driveRow, stateKey, moveAsk, untilDate, signinWith } from './social.js';
 import { prefs } from './synced.js';
 
 const S = store.settings;
@@ -112,20 +112,21 @@ function driveLine() {
 // уже синхронізовано й на екрані, не на чужому списку, не поверх вікна, картки чи меню.
 // «Не зараз» лише закриває — далі той самий вибір живе рядком у меню.
 const ASKED = 'mws.drive.asked';
-let moveOpen = false;
+let moveOpen = false, routing = false;
 async function offerMove() {
   const u = cloud.user;
-  if (!u || moveOpen) return;
+  if (!u || moveOpen || routing) return;
   let asked = '';
   try { asked = localStorage.getItem(ASKED) || ''; } catch { return; }   // без сховища «один раз» не вийде — не питаємо зовсім
   const busy = !!ui.overlay || !!$('.modal-wrap') || $$('.pop').some(p => !p.hidden) || !!document.activeElement?.matches?.('input,textarea');
   if (!moveAsk({ mode: cloud.mode, enabled: cloud.scheme().enabled, moveFailed: cloud.moveFailed, asked, uid: u.uid, state: cloud.state, route: view.route, busy })) return;
   try { localStorage.setItem(ASKED, u.uid); } catch { return; }
   moveOpen = true;
-  let yes = false;
+  let yes = null;
   try { yes = await noticeBox({ kind: 'move', until: untilDate(cloud.scheme().until, getLang()) }); } finally { moveOpen = false; }
-  // поки вікно було відкрите, людина могла вийти чи вже перенести з іншої вкладки
-  if (yes && cloud.user?.uid === u.uid && cloud.mode === 'legacy') connectDrive();
+  // «Не зараз» і закрите вікно — нічого. Поки вікно було відкрите, людина могла вийти
+  // чи вже перенести з іншої вкладки.
+  if (yes === true && cloud.user?.uid === u.uid && cloud.mode === 'legacy') connectDrive();
 }
 // Перехід до Google по дозвіл на Диск (і для перенесення, і для «Підключити»).
 function connectDrive() {
@@ -218,7 +219,11 @@ setInterval(refreshRecs, 60000);
 async function route() {
   flushReplies();   // недописаний коментар на списку, з якого йдемо
   hideToast();      // повідомлення про попередню сторінку на новій ні до чого
-  closeOverlay();
+  // Закриття картки питає про перенесення (ui.afterClose), але view.route ще старий:
+  // вирішувати треба за сторінкою, на яку людина йде, — тож тут мовчимо, а спитаємо
+  // наприкінці, лише якщо це її власна сторінка (на чужому списку — ніколи).
+  routing = true;
+  try { closeOverlay(); } finally { routing = false; }
   const raw = location.hash.slice(1);
   if (raw.startsWith('u=') || raw.startsWith('r=')) {
     Object.assign(view, { route: 'recs', recs: null, fail: null });
@@ -284,11 +289,13 @@ on({
   add: openPalette,
   menu: () => toggleMenu(),
   // Коли нова схема може стосуватись людини — спершу вікно-пояснення: «Продовжити» —
-  // вхід із дозволом на Диск, «Не зараз» — вхід без нього. Інакше — як завжди, без вікна.
+  // вхід із дозволом на Диск, «Не зараз» — вхід без нього, Esc чи тло — не входимо.
+  // Без вікна — як завжди, без Диска (signinWith).
   signin: async () => {
-    let drive;
-    if (cloud.scheme().offer) drive = await noticeBox({ kind: 'signin' });
-    try { cloud.signIn(drive === undefined ? undefined : { drive }); } catch (err) { toast(t('toast.signin.fail', { e: err.message }), { ms: 5000 }); }
+    const offer = cloud.scheme().offer;
+    const how = signinWith(offer, offer ? await noticeBox({ kind: 'signin' }) : undefined);
+    if (!how) return;
+    try { cloud.signIn(how); } catch (err) { toast(t('toast.signin.fail', { e: err.message }), { ms: 5000 }); }
   },
   // Диск: кнопки рядка в меню (і в повідомленні про заблокований запис)
   'drive-move': async () => {

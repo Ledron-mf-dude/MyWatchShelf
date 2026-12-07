@@ -2,6 +2,7 @@
 // шар поверх сторінки та реєстр дій (data-act → функція).
 import { esc, poster, isId } from './logic.js';
 import { t } from './i18n.js';
+import { dialogKey } from './social.js';
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -151,22 +152,33 @@ export function closeOverlay() {
 }
 
 // ── власні діалоги замість confirm()/prompt() ─────────────────────
-function modal(html, resolveWith) {
+// resolveWith(box, v): v — true (головна кнопка), false («Скасувати») або null (закрили
+// Esc чи тлом). focus — що отримує фокус першим (типово поле вводу чи головна кнопка);
+// enterOk — чи Enter поза кнопкою й полем означає головну кнопку (див. dialogKey).
+function modal(html, resolveWith, { focus = '', enterOk = true } = {}) {
   return new Promise(resolve => {
     const box = document.createElement('div');
     box.className = 'modal-wrap';
     box.innerHTML = `<div class="scrim"></div><div class="modal" role="alertdialog" aria-modal="true">${html}</div>`;
     document.body.append(box);
     const done = v => { box.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const focusOf = el => (!el?.matches ? 'other' : el.matches('textarea') ? 'textarea' : !box.contains(el) ? 'other'
+      : el.matches('[data-ok]') ? 'ok' : el.matches('[data-cancel]') ? 'cancel' : el.matches('button') ? 'button'
+        : el.matches('input:not([type=checkbox])') ? 'field' : 'other');
+    // Enter означає ту кнопку, що у фокусі: «Скасувати» лишається «Скасувати».
+    // Esc і Enter (крім багаторядкового поля) до сторінки під вікном не доходять.
     const key = e => {
-      if (e.key === 'Escape') { e.stopPropagation(); done(resolveWith(box, false)); }
-      if (e.key === 'Enter' && !e.target.matches('textarea')) { e.preventDefault(); e.stopPropagation(); done(resolveWith(box, true)); }
+      const f = focusOf(e.target), a = dialogKey(e.key, f, enterOk);
+      if (e.key === 'Escape' || (e.key === 'Enter' && f !== 'textarea')) e.stopPropagation();
+      if (e.key === 'Enter' && f !== 'textarea') e.preventDefault();
+      if (a === 'click') e.target.click();
+      else if (a) done(resolveWith(box, a === 'ok' ? true : a === 'cancel' ? false : null));
     };
     document.addEventListener('keydown', key, true);
     box.addEventListener('click', e => {
       const b = e.target.closest('[data-ok],[data-cancel]');
       if (b) done(resolveWith(box, b.hasAttribute('data-ok')));
-      else if (e.target.classList.contains('scrim')) done(resolveWith(box, false));
+      else if (e.target.classList.contains('scrim')) done(resolveWith(box, null));
       e.stopPropagation();
     });
     // галочка в підтвердженні міняє підпис головної кнопки
@@ -176,7 +188,7 @@ function modal(html, resolveWith) {
       ok.textContent = on ? e.target.dataset.on : e.target.dataset.off;
       if ('danger' in e.target.dataset) { ok.classList.toggle('danger-fill', on); ok.classList.toggle('primary', !on); }
     });
-    (box.querySelector('input:not([type=checkbox])') || box.querySelector('[data-ok]')).focus();
+    ((focus && box.querySelector(focus)) || box.querySelector('input:not([type=checkbox])') || box.querySelector('[data-ok]')).focus();
   });
 }
 // check — необов'язкова галочка { label, ok, danger }: ok — підпис кнопки, коли її
@@ -191,8 +203,10 @@ export const confirmBox = ({ title, text = '', ok = 'OK', danger = false, check 
 // Вікно-пояснення перед дозволом Google на Диск. kind: 'signin' (вхід нової людини),
 // 'connect' (режим «лише пристрій»), 'move' (нинішній користувач переносить дані з
 // сервера Ovion). until — дата вимкнення старого режиму, уже мовою інтерфейсу (лише
-// для 'move'; '' — рядка немає). true — натиснули головну кнопку; «Не зараз»,
-// Esc і тло — false.
+// для 'move'; '' — рядка немає). true — натиснули головну кнопку, false — «Не зараз»,
+// null — закрили Esc чи тлом. Головна кнопка веде геть зі сторінки (до Google), тож
+// фокус спершу на «Не зараз», а Enter поза кнопками нічого не робить: випадковий
+// Enter чи пробіл до Google не відправить.
 export const noticeBox = ({ kind, until = '' }) => {
   const move = kind === 'move';
   const pt = (yes, key) => `<li class="${yes ? 'yes' : 'no'}">${icon(yes ? 'check' : 'close')}<span>${esc(t(key))}</span></li>`;
@@ -204,7 +218,8 @@ export const noticeBox = ({ kind, until = '' }) => {
   <p>${esc(t('drive.notice.google', { name: t('drive.notice.google.name') }))}</p>
   ${last ? `<p>${esc(last)}</p>` : ''}
   <div class="modal-act notice-act"><button class="btn" data-cancel>${esc(t('drive.notice.later'))}</button>
-  <button class="btn primary" data-ok>${esc(t(move ? 'drive.notice.move' : 'drive.notice.go'))}</button></div>`, (box, yes) => yes);
+  <button class="btn primary" data-ok>${esc(t(move ? 'drive.notice.move' : 'drive.notice.go'))}</button></div>`, (box, v) => v,
+  { focus: '[data-cancel]', enterOk: false });
 };
 export const promptBox = ({ title, text = '', value = '', placeholder = '', ok = t('save') }) => modal(`
   <h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}

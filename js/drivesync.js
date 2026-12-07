@@ -17,10 +17,12 @@ export function enabledFor(personal, uid) {
   return list === 'all' || (Array.isArray(list) && list.includes(uid));
 }
 
-// Чи ще можна лишатись у старому режимі (особисте у Firestore).
+// Чи ще можна лишатись у старому режимі (особисте у Firestore). Дата, що не
+// розбирається, вважається відкритою: описка в config.js не має вимкнути старий
+// режим усім одразу.
 export function legacyOpen(personal, now) {
-  const until = personal?.legacyUntil;
-  return !until || now < Date.parse(until);
+  const until = Date.parse(personal?.legacyUntil);
+  return !Number.isFinite(until) || now < until;
 }
 
 // Режим роботи. Порядок правил важливий: аварійне повернення й вимкнений
@@ -90,7 +92,9 @@ export function parseFile(text) {
   try { data = JSON.parse(text); } catch { return { ok: false, reason: 'json' }; }
   if (!data || typeof data !== 'object') return { ok: false, reason: 'json' };
   if (typeof data.v === 'number' && data.v > FILE_VERSION) return { ok: false, reason: 'version' };
-  if (!Array.isArray(data.recs)) return { ok: false, reason: 'json' };
+  // Будь-що інше, ніж рівно відома версія (немає, рядок, 0…), — файл зіпсований.
+  if (data.v !== FILE_VERSION || !Array.isArray(data.recs)) return { ok: false, reason: 'json' };
+  if (!data.recs.every(r => r && typeof r === 'object' && typeof r.id === 'string' && r.id)) return { ok: false, reason: 'json' };
   return { ok: true, recs: data.recs };
 }
 

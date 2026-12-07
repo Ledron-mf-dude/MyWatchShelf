@@ -440,6 +440,9 @@ addEventListener('error', () => toast(t('toast.error'), { ms: 5000 }));
 
 applyTheme();
 applyLang();
+// Людина зараз чимось зайнята — сторінку для тихого поновлення токена Диска не забираємо:
+// відкрите вікно чи картка, меню або інший список, курсор у полі вводу.
+cloud.busy = () => !!ui.overlay || $$('.pop').some(p => !p.hidden) || !!document.activeElement?.matches?.('input,textarea');
 cloud.init();
 // відповіді друзів не мають смикати сторінку під відкритою карткою
 social.start(() => {

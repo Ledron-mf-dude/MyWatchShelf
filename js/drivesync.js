@@ -132,6 +132,21 @@ export function maySilent({ signedIn, online, mode, tok, now, lastTry, triedThis
     && !triedThisLaunch && now - (lastTry || 0) >= SILENT_GAP && !busy;
 }
 
+// Режим для maySilent. Під аварійним поверненням — жодного (нова схема мовчить).
+// Режим цього сеансу вже вибрано — він; ще ні (запуск до SDK Firebase) — лише
+// збережений drive того, кому схему й досі ввімкнено. Решта не бачить жодної зміни.
+export function silentMode({ mode, rollback, enabled, stored }) {
+  if (rollback) return '';
+  if (mode) return mode;
+  return enabled && stored === 'drive' ? 'drive' : '';
+}
+
+// Тиха спроба цього запуску вже була, а живого токена так і немає — це «Диск:
+// потрібен вхід», а не пауза (і після перезавантаження вкладки теж).
+export function signinAfterTry(tried, tok, now) {
+  return !!tried && !tokenFresh(tok, now, 0);
+}
+
 // Розбір файла з Диска. 'version' — файл записала новіша версія сайту,
 // його не можна чіпати; 'json' — файл зіпсований.
 export function parseFile(text) {

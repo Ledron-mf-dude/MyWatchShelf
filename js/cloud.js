@@ -11,7 +11,7 @@ import { cleanRecs, listNames } from './logic.js';
 import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
 import { parseReturn, hasDriveScope, jwtSub, jwtClaim, sameAccount, enabledFor, SCOPE,
   pickMode, legacyOpen, tokenFresh, storedMode, withoutMarker, hasMarker, headerState, MARKER,
-  fallbackMode, canSaveMode } from './drivesync.js';
+  fallbackMode, canSaveMode, maySilent, silentMode, signinAfterTry } from './drivesync.js';
 import { drive } from './drive.js';
 import { t, getLang } from './i18n.js';
 
@@ -22,6 +22,9 @@ const RETURN = 'mws.returnTo', FLAG = 'mws.signedIn', OWNER = 'mws.owner', PUBLI
 const PENDING = 'mws.oauthPending', GSUB = 'mws.google.sub', ASK = 'mws.askDrive';
 // Де живе особисте цієї людини на цьому пристрої: { uid, mode }.
 const MODE = 'mws.personal';
+// Тихе поновлення токена Диска: час останньої спроби (на пристрої, щоб перезавантаження
+// не пробувало знову раніше ніж за 5 хв) і позначка «у цьому запуску вже пробували».
+const LAST_TRY = 'mws.drive.lastTry', TRIED = 'mws.drive.tried';
 
 // Тестовий режим: лише на localhost і лише коли його ввімкнули адресою ?emu=<імʼя>.
 // Тоді вхід і база — локальний емулятор Firebase (firebase.json у корені), а «Увійти» входить
@@ -46,6 +49,8 @@ function personal() {
   } catch { return PERSONAL; }
 }
 
+// leaving — сторінка вже йде до Google по новий токен: SDK Firebase не вантажимо.
+let leaving = false;
 let signingIn = false, sdkPromise = null, unsub = null, unsubs = [], pubTimer = null, lastPub = '';
 // Які з додаткових сховищ уже отримали перший знімок із сервера (для поточної людини).
 let syncedNow = new Set();
@@ -65,7 +70,10 @@ export const cloud = {
   // без входу — false; у legacy — перший знімок Firestore, у drive — Диска, у local — одразу так.
   synced: name => !!cloud.user && (cloud.mode === 'drive' ? drive.synced(name) : cloud.mode === 'local' || syncedNow.has(name)),
   connectDrive: () => signIn({ drive: true }),
-  init, signIn, signOut, loadPublic, publishNow, setName,
+  // Чи людина зараз чимось зайнята (відкрите вікно, меню, поле вводу) — тоді
+  // автоматичний тихий перехід не йде. Функцію дає app.js: про інтерфейс cloud.js не знає.
+  busy: () => false,
+  init, signIn, refreshDrive, signOut, loadPublic, publishNow, setName,
   sendReply, loadReply, loadReplies, watchReplies, deleteReply,
   follow, unfollow, watchFollowers,
 };
@@ -183,12 +191,18 @@ function init() {
     // Тихе поновлення: у Firebase нічого не віддаємо й «увійшли» не вітаємо;
     // відмова Google, чужий акаунт чи знята галочка — це «Диск: потрібен вхід»,
     // а не помилка входу.
-    if (back.access) { drive.setToken(back.access); cloud.driveGranted = true; }
-    else drive.setSignin();
+    // Вдалось — позначку спроби знімаємо, щоб за годину можна було поновити знову;
+    // ні — лишаємо (і ставимо, якщо її не було): до кінця запуску сам більше не пробує.
+    if (back.access) { drive.setToken(back.access); cloud.driveGranted = true; sessionDel(TRIED); }
+    else { drive.setSignin(); sessionSet(TRIED); }
   } else if (back?.error && back.error !== 'access_denied') {
     cloud.lastError = back.error;
   }
-  if (was && !back?.token) { set('connecting'); sdk().catch(() => set('offline')); }
+  // Запуск із мертвим токеном у режимі drive: тихий перехід ще до SDK Firebase —
+  // сторінка однаково перезавантажиться. Сторінка, що сама є поверненням від Google, не йде
+  // нікуди: так не буде петлі переходів.
+  if (!back) refreshDrive({ auto: true });
+  if (was && !back?.token) { set('connecting'); if (!leaving) sdk().catch(() => set('offline')); }
   // Особисте пише у Firestore лише legacy; на Диск його несе drive.js. Публікація — у всіх режимах.
   store.onLocal((entry, what) => {
     if (!cloud.user) return;
@@ -200,6 +214,8 @@ function init() {
   // серверний знімок у legacy: тепер відомо, що особисте, тож можна публікувати.
   drive.onState(s => {
     cloud.drive = s;
+    // Диск відповів — токен живий: позначка «вже пробували» не має завадити наступному поновленню.
+    if (s === 'ok') sessionDel(TRIED);
     if (cloud.mode !== 'drive') return subs.forEach(fn => fn());
     if (s === 'ok') schedulePublish();
     set(headerState(s));
@@ -214,11 +230,17 @@ function init() {
   const wake = () => {
     let was2 = false;
     try { was2 = !!localStorage.getItem(FLAG); } catch { /* нічого */ }
-    if (was2 && !cloud.user && !sdkPromise) { set('connecting'); sdk().catch(() => set('offline')); }
+    if (was2 && !cloud.user && !sdkPromise && !leaving) { set('connecting'); sdk().catch(() => set('offline')); }
   };
   addEventListener('storage', e => { if (e.key === FLAG) wake(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
-  addEventListener('pageshow', wake);
+  // Вкладка знову на екрані: якщо токен Диска помер і людина нічим не зайнята — тихий перехід.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (!leaving) refreshDrive({ auto: true });
+    wake();
+  });
+  // Сторінку повернули з кешу «назад» (людина не дочекалась Google) — вона знову жива.
+  addEventListener('pageshow', e => { if (e.persisted) leaving = false; wake(); });
   // У drive стан веде Диск, у local він незмінний.
   const own = () => cloud.user && cloud.mode !== 'drive' && cloud.mode !== 'local';
   addEventListener('online', () => own() && set('synced'));
@@ -369,8 +391,11 @@ function startLocal(u, moved, save = true) {
 function startDrive(c, u, my) {
   cloud.mode = 'drive';
   saveMode(u.uid, 'drive');
+  // Без живого токена drive сам стане на паузу; cloud.synced чекатиме Диска. Якщо ж
+  // тиха спроба цього запуску вже не вдалась — не пауза, а «потрібен вхід» (stopPersonal
+  // в onUser скинув стан звірки, тож ставимо його знову; цикл drive його збереже).
+  if (signinAfterTry(sessionGet(TRIED), drive.token(), Date.now())) drive.setSignin();
   set(headerState(drive.state));
-  // Без живого токена drive сам стане на паузу; cloud.synced чекатиме Диска.
   drive.start(u.uid).catch(e => console.warn('диск', e));
   if (personal().tail) tail(c, u, my);
 }
@@ -505,22 +530,23 @@ function startLegacy(c, u, watch) {
 // drive: true — разом із входом просити доступ до теки застосунку на Диску;
 // silent: true — тихо (без екрана Google) поновити токен Диска тому, хто ввійшов.
 // Без явного drive Диск просимо лише тим, кому його ввімкнено, або за ?drive=1.
+// Для тихого: true — сторінка вже йде геть (до Google або перезавантаження в EMU).
 function signIn({ drive: wantDrive, silent = false } = {}) {
   let ask = false;
   try { ask = sessionStorage.getItem(ASK) === '1'; } catch { /* нічого */ }
   const withDrive = silent || (wantDrive ?? (ask || enabledFor(personal(), cloud.user?.uid)));
   const hint = savedSub();
   // Тихо можна лише за відомим акаунтом: після «Вийти» підказки немає, і до Google не йдемо.
-  if (silent && !hint) { drive.setSignin(); return; }
+  if (silent && !hint) { drive.setSignin(); return false; }
   if (withDrive && !silent) { try { sessionStorage.removeItem(ASK); } catch { /* нічого */ } }
   if (EMU) {
     const sub = 'emu-' + EMU, emuToken = () => ({ token: 'emu-' + EMU, exp: Date.now() + 3600000, sub });
     if (silent) {
       // Тихий перехід тут — перезавантаження сторінки з новим токеном на годину.
-      if (emuFlag('silentfail') || hint !== sub) { drive.setSignin(); return; }
+      if (emuFlag('silentfail') || hint !== sub) { drive.setSignin(); return false; }
       if (!emuFlag('nodrive')) drive.setToken(emuToken());
       location.reload();
-      return;
+      return true;
     }
     // емулятор приймає непідписаний «токен Google» — звичайний JSON з ідентифікатором
     const token = JSON.stringify({ sub, email: EMU + '@example.test', email_verified: true, name: EMU });
@@ -558,6 +584,56 @@ function signIn({ drive: wantDrive, silent = false } = {}) {
   if (withDrive) q.set('include_granted_scopes', 'true');
   if (silent) q.set('login_hint', hint);
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
+  return true;
+}
+
+const sessionGet = key => { try { return !!sessionStorage.getItem(key); } catch { return false; } };
+const sessionSet = key => { try { sessionStorage.setItem(key, '1'); } catch { /* нічого */ } };
+const sessionDel = key => { try { sessionStorage.removeItem(key); } catch { /* нічого */ } };
+
+// Усе, що потрібно maySilent, зі сховищ і стану сеансу. До SDK Firebase людини ще
+// немає: тоді вхід — за міткою входу, uid — власник пристрою, режим — збережений.
+function silentCtx(now) {
+  const P = personal();
+  let flag = false, owner = '', lastTry = 0;
+  try {
+    flag = !!localStorage.getItem(FLAG);
+    owner = localStorage.getItem(OWNER) || '';
+    lastTry = Number(localStorage.getItem(LAST_TRY)) || 0;
+  } catch { /* нічого */ }
+  const uid = cloud.user?.uid || owner;
+  const mode = silentMode({ mode: cloud.mode, rollback: !!P.rollback, enabled: !!uid && enabledFor(P, uid), stored: uid ? readMode(uid) : '' });
+  let busy = false;
+  try { busy = !!cloud.busy(); } catch { /* нічого */ }
+  return { signedIn: !!cloud.user || flag, online: navigator.onLine !== false, mode, tok: drive.token(), now,
+    lastTry, triedThisLaunch: sessionGet(TRIED), busy };
+}
+
+// Тихо (без екрана Google, prompt=none) поновити токен Диска. За дотиком («Оновити»
+// у меню) — одразу, без обмеження 5 хв і позначки запуску; auto — лише коли дозволяє
+// maySilent. Без мережі — ніколи. true — сторінка вже йде геть.
+function refreshDrive({ auto = false } = {}) {
+  if (leaving) return true;
+  if (navigator.onLine === false) return false;
+  const now = Date.now();
+  if (auto && !maySilent(silentCtx(now))) return false;
+  // Позначки — до переходу: невдале повернення лишить «потрібен вхід» і не пробуватиме
+  // знову в цьому запуску, а перезавантаження — раніше ніж за 5 хв. Не вдалось їх
+  // записати — автоматично не йдемо зовсім: інакше кожен запуск ішов би по колу.
+  try {
+    localStorage.setItem(LAST_TRY, String(now));
+    sessionStorage.setItem(TRIED, '1');
+  } catch {
+    if (auto) return false;
+  }
+  try {
+    leaving = signIn({ drive: true, silent: true }) === true;
+  } catch (e) {
+    // Тут signIn падає лише тоді, коли сховище недоступне; за дотиком скажемо про це.
+    if (!auto) throw e;
+    console.warn('тихий вхід', e);
+  }
+  return leaving;
 }
 async function signOut() {
   try {

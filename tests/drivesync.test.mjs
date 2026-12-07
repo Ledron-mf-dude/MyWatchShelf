@@ -1,7 +1,7 @@
 // node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickMode, parseReturn, hasDriveScope, tokenFresh, maySilent, jwtSub, jwtClaim, sameAccount, parseFile, fileBody, needsUpload, covered, pickDuplicates, byName, enabledFor, legacyOpen, storedMode, withoutMarker, hasMarker, headerState, fallbackMode, canSaveMode } from '../js/drivesync.js';
+import { pickMode, parseReturn, hasDriveScope, tokenFresh, maySilent, silentMode, signinAfterTry, jwtSub, jwtClaim, sameAccount, parseFile, fileBody, needsUpload, covered, pickDuplicates, byName, enabledFor, legacyOpen, storedMode, withoutMarker, hasMarker, headerState, fallbackMode, canSaveMode } from '../js/drivesync.js';
 
 test('pickMode: порядок правил', () => {
   const base = { rollback: false, enabled: true, legacyOpen: true, stored: '', hasToken: false, firestoreHasData: true, marker: false };
@@ -94,6 +94,38 @@ test('maySilent: одна спроба на запуск, не частіше н
   assert.equal(maySilent(ok), true);
   for (const patch of [{ signedIn: false }, { online: false }, { mode: 'local' }, { mode: 'legacy' }, { triedThisLaunch: true },
     { lastTry: now - 299999 }, { busy: true }, { tok: { token: 't', exp: now + 3_000_000 } }]) assert.equal(maySilent({ ...ok, ...patch }), false);
+});
+
+test('silentMode: аварійне повернення — нічого; відомий режим — він; до входу — лише збережений drive', () => {
+  // під аварійним поверненням нова схема мовчить за будь-якого режиму
+  assert.equal(silentMode({ mode: 'drive', rollback: true, enabled: true, stored: 'drive' }), '');
+  assert.equal(silentMode({ mode: '', rollback: true, enabled: true, stored: 'drive' }), '');
+  // режим уже вибрано в цьому сеансі — береться він, а не збережений
+  assert.equal(silentMode({ mode: 'drive', rollback: false, enabled: true, stored: 'drive' }), 'drive');
+  assert.equal(silentMode({ mode: 'legacy', rollback: false, enabled: true, stored: 'drive' }), 'legacy');
+  assert.equal(silentMode({ mode: 'local', rollback: false, enabled: true, stored: 'drive' }), 'local');
+  // ще до SDK Firebase: лише той, хто вже на Диску і кому схему досі ввімкнено
+  assert.equal(silentMode({ mode: '', rollback: false, enabled: true, stored: 'drive' }), 'drive');
+  assert.equal(silentMode({ mode: '', rollback: false, enabled: false, stored: 'drive' }), '');
+  for (const stored of ['', 'legacy', 'local']) assert.equal(silentMode({ mode: '', rollback: false, enabled: true, stored }), '');
+});
+
+test('silentMode + maySilent: хто не на Диску — жодної спроби', () => {
+  const now = 1_000_000_000, base = { signedIn: true, online: true, tok: null, now, lastTry: 0, triedThisLaunch: false, busy: false };
+  for (const stored of ['', 'legacy', 'local'])
+    assert.equal(maySilent({ ...base, mode: silentMode({ mode: '', rollback: false, enabled: true, stored }) }), false);
+  assert.equal(maySilent({ ...base, mode: silentMode({ mode: '', rollback: true, enabled: true, stored: 'drive' }) }), false);
+  assert.equal(maySilent({ ...base, mode: silentMode({ mode: '', rollback: false, enabled: true, stored: 'drive' }) }), true);
+});
+
+test('signinAfterTry: спроба цього запуску не дала живого токена — «потрібен вхід»', () => {
+  const now = 1_000_000_000;
+  assert.equal(signinAfterTry(true, null, now), true);
+  assert.equal(signinAfterTry(true, { token: 't', exp: now - 1 }, now), true);
+  // токен живий (спроба вдалась або його приніс звичайний вхід) — пауза не потрібна
+  assert.equal(signinAfterTry(true, { token: 't', exp: now + 60000 }, now), false);
+  // спроби не було — звичайна пауза
+  assert.equal(signinAfterTry(false, null, now), false);
 });
 
 test('sameAccount: чужий або невідомий акаунт не проходить', () => {

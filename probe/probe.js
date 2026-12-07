@@ -29,6 +29,7 @@ function log(step, mark, text) {
   const lines = get('probe.log', []);
   lines.push(`[${hhmmss()}] ${mark} ${step}: ${text}`);
   put('probe.log', lines.slice(-300));
+  $('last').textContent = lines.at(-1);
   render();
 }
 const short = s => String(s ?? '').replace(/\s+/g, ' ').slice(0, 300);
@@ -295,17 +296,21 @@ const acts = {
   check: () => check(),
   delete: remove,
   copy: () => navigator.clipboard.writeText(report()).then(() => log('звіт', '·', 'скопійовано'), () => log('звіт', '-', 'буфер недоступний — зроби скріншот')),
-  clear: () => { drop('probe.log'); render(); },
+  clear: () => { drop('probe.log'); $('last').textContent = ''; render(); },
   wipe: () => {
     KEYS.forEach(drop);
     try { sessionStorage.removeItem('probe.idtoken'); } catch { /* нічого */ }
     idToken = '';
+    $('last').textContent = 'стерто все, що проба зберегла на цьому пристрої';
     init();
   },
 };
 document.addEventListener('click', e => {
   const act = e.target.closest('button[data-act]')?.dataset.act;
-  if (act && acts[act]) acts[act]();
+  if (!act || !acts[act]) return;
+  // Одразу видно, що натискання прийнято; результат замінить цей рядок.
+  $('last').textContent = `виконую: ${e.target.closest('button').textContent.trim()} …`;
+  acts[act]();
 });
 
 function init() {

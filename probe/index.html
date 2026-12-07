@@ -26,7 +26,12 @@
   label { display: block; margin: 8px 0; }
   pre { white-space: pre-wrap; word-break: break-word; background: #0a0d0c; border: 1px solid #26322d; border-radius: 10px; padding: 12px; font: 13px/1.5 ui-monospace, Consolas, monospace; margin: 8px 0; }
   #status { border-color: #3a4742; }
-  main { max-width: 720px; margin: 0 auto; }
+  main { max-width: 720px; margin: 0 auto; padding-bottom: 96px; }
+  /* Останній рядок звіту завжди на видноті: сам звіт унизу сторінки, і без цього
+     здається, що кнопка нічого не зробила. */
+  #last { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; border-radius: 0; border-width: 1px 0 0; border-color: #9ad1b4;
+    max-height: 30vh; overflow: auto; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  #last:empty { display: none; }
 </style>
 </head>
 <body>
@@ -73,6 +78,7 @@
   <h2>Звіт</h2>
   <pre id="log" aria-live="polite"></pre>
 </main>
-<script type="module" src="probe.js"></script>
+<pre id="last" aria-live="polite"></pre>
+<script type="module" src="probe.js?v=2"></script>
 </body>
 </html>

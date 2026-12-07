@@ -127,9 +127,13 @@ export function tokenFresh(tok, now, marginMs = 600000) {
 
 // Чи можна зараз тихо (без вікна) поновити токен: одна спроба на запуск,
 // не частіше ніж раз на 5 хв і не поверх відкритого вікна, панелі чи поля вводу.
-export function maySilent({ signedIn, online, mode, tok, now, lastTry, triedThisLaunch, busy }) {
-  return !!signedIn && !!online && mode === 'drive' && !tokenFresh(tok, now)
-    && !triedThisLaunch && now - (lastTry || 0) >= SILENT_GAP && !busy;
+// margin — запас до кінця дії токена: на запуску поновлюємо наперед (10 хв), а коли
+// вкладка повернулась на екран — лише мертвий токен (0). lastTry у майбутньому
+// (годинник переводили назад) вважаємо відсутнім: інакше автоспроби стояли б, доки час не наздожене.
+export function maySilent({ signedIn, online, mode, tok, now, lastTry, triedThisLaunch, busy, margin = 600000 }) {
+  const last = lastTry && lastTry <= now ? lastTry : 0;
+  return !!signedIn && !!online && mode === 'drive' && !tokenFresh(tok, now, margin)
+    && !triedThisLaunch && now - last >= SILENT_GAP && !busy;
 }
 
 // Режим для maySilent. Під аварійним поверненням — жодного (нова схема мовчить).

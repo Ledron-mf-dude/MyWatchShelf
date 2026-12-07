@@ -96,6 +96,26 @@ test('maySilent: одна спроба на запуск, не частіше н
     { lastTry: now - 299999 }, { busy: true }, { tok: { token: 't', exp: now + 3_000_000 } }]) assert.equal(maySilent({ ...ok, ...patch }), false);
 });
 
+test('maySilent: lastTry у майбутньому (годинник переводили) — як спроби не було', () => {
+  const now = 1_000_000_000, ok = { signedIn: true, online: true, mode: 'drive', tok: null, now, lastTry: 0, triedThisLaunch: false, busy: false };
+  assert.equal(maySilent({ ...ok, lastTry: now + 1 }), true);
+  assert.equal(maySilent({ ...ok, lastTry: now + 86_400_000 }), true);
+  // рівно зараз — спроба щойно була
+  assert.equal(maySilent({ ...ok, lastTry: now }), false);
+});
+
+test('maySilent: запас — на запуску 10 хв наперед, при поверненні вкладки лише мертвий токен', () => {
+  const now = 1_000_000_000, ok = { signedIn: true, online: true, mode: 'drive', now, lastTry: 0, triedThisLaunch: false, busy: false };
+  const fiveLeft = { token: 't', exp: now + 300000 };
+  // типово (запуск) — запас 10 хв: токену лишилось 5 хв — уже поновлюємо
+  assert.equal(maySilent({ ...ok, tok: fiveLeft }), true);
+  assert.equal(maySilent({ ...ok, tok: fiveLeft, margin: 600000 }), true);
+  // повернення вкладки — запас 0: живий токен не чіпаємо, мертвий — так
+  assert.equal(maySilent({ ...ok, tok: fiveLeft, margin: 0 }), false);
+  assert.equal(maySilent({ ...ok, tok: { token: 't', exp: now }, margin: 0 }), true);
+  assert.equal(maySilent({ ...ok, tok: null, margin: 0 }), true);
+});
+
 test('silentMode: аварійне повернення — нічого; відомий режим — він; до входу — лише збережений drive', () => {
   // під аварійним поверненням нова схема мовчить за будь-якого режиму
   assert.equal(silentMode({ mode: 'drive', rollback: true, enabled: true, stored: 'drive' }), '');

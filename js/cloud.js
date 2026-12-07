@@ -232,15 +232,20 @@ function init() {
     try { was2 = !!localStorage.getItem(FLAG); } catch { /* нічого */ }
     if (was2 && !cloud.user && !sdkPromise && !leaving) { set('connecting'); sdk().catch(() => set('offline')); }
   };
+  wakeFn = wake;
   addEventListener('storage', e => { if (e.key === FLAG) wake(); });
-  // Вкладка знову на екрані: якщо токен Диска помер і людина нічим не зайнята — тихий перехід.
+  // Вкладка знову на екрані. Перехід почали, а сторінка тут — вона лишилась (stayed).
+  // Інакше: токен, який тим часом привезла інша вкладка, — звірці; якщо ж токен мертвий
+  // і людина нічим не зайнята — тихий перехід (тут лише мертвий: запас 0, не 10 хв).
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    if (!leaving) refreshDrive({ auto: true });
+    if (leaving) return stayed();
+    pickToken();
+    refreshDrive({ auto: true, margin: 0 });
     wake();
   });
   // Сторінку повернули з кешу «назад» (людина не дочекалась Google) — вона знову жива.
-  addEventListener('pageshow', e => { if (e.persisted) leaving = false; wake(); });
+  addEventListener('pageshow', e => { if (e.persisted) stayed(); wake(); });
   // У drive стан веде Диск, у local він незмінний.
   const own = () => cloud.user && cloud.mode !== 'drive' && cloud.mode !== 'local';
   addEventListener('online', () => own() && set('synced'));
@@ -609,14 +614,41 @@ function silentCtx(now) {
     lastTry, triedThisLaunch: sessionGet(TRIED), busy };
 }
 
+// Токен Диска, який поклала в спільне сховище інша вкладка (застосунок із головного
+// екрана відкриває Google окремою вкладкою), — віддати звірці, якщо вона стоїть без нього.
+function pickToken() {
+  if (cloud.mode !== 'drive' || (drive.state !== 'paused' && drive.state !== 'signin')) return;
+  const tok = drive.token();
+  if (tokenFresh(tok, Date.now(), 0)) drive.setToken(tok);
+}
+
+// Перехід почали, а сторінка так і не пішла (Google відкрився в іншій вкладці, перехід
+// скасували): сторінка знову жива. Повторної спроби не буде — позначки вже стоять.
+// Новий токен з іншої вкладки підхоплюємо; без нього — «потрібен вхід», а не тиха пауза.
+let leaveTimer = null, wakeFn = null;
+const LEAVE_WAIT = 15000;
+function stayed() {
+  if (!leaving) return;
+  leaving = false;
+  clearTimeout(leaveTimer); leaveTimer = null;
+  if (cloud.mode === 'drive') {
+    pickToken();
+    if (signinAfterTry(sessionGet(TRIED), drive.token(), Date.now())) drive.setSignin();
+  }
+  // Ще не ввійшли у Firebase (перехід був на старті) — вантажимо SDK; режим drive
+  // тоді вибере startDrive, і він так само поставить «потрібен вхід», якщо токена немає.
+  wakeFn?.();
+}
+
 // Тихо (без екрана Google, prompt=none) поновити токен Диска. За дотиком («Оновити»
 // у меню) — одразу, без обмеження 5 хв і позначки запуску; auto — лише коли дозволяє
-// maySilent. Без мережі — ніколи. true — сторінка вже йде геть.
-function refreshDrive({ auto = false } = {}) {
+// maySilent. margin — запас до кінця дії токена для auto: типово 10 хв (запуск), 0 —
+// повернення вкладки (лише мертвий токен). Без мережі — ніколи. true — сторінка вже йде геть.
+function refreshDrive({ auto = false, margin = 600000 } = {}) {
   if (leaving) return true;
   if (navigator.onLine === false) return false;
   const now = Date.now();
-  if (auto && !maySilent(silentCtx(now))) return false;
+  if (auto && !maySilent({ ...silentCtx(now), margin })) return false;
   // Позначки — до переходу: невдале повернення лишить «потрібен вхід» і не пробуватиме
   // знову в цьому запуску, а перезавантаження — раніше ніж за 5 хв. Не вдалось їх
   // записати — автоматично не йдемо зовсім: інакше кожен запуск ішов би по колу.
@@ -633,6 +665,8 @@ function refreshDrive({ auto = false } = {}) {
     if (!auto) throw e;
     console.warn('тихий вхід', e);
   }
+  // Якщо сторінка за цей час не пішла — вона лишилась (див. stayed).
+  if (leaving) { clearTimeout(leaveTimer); leaveTimer = setTimeout(stayed, LEAVE_WAIT); }
   return leaving;
 }
 async function signOut() {

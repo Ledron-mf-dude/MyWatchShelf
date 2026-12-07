@@ -1,7 +1,7 @@
 // node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickMode, parseReturn, hasDriveScope, tokenFresh, maySilent, jwtSub, sameAccount, parseFile, fileBody, needsUpload, covered, pickDuplicates, byName, enabledFor, legacyOpen } from '../js/drivesync.js';
+import { pickMode, parseReturn, hasDriveScope, tokenFresh, maySilent, jwtSub, jwtClaim, sameAccount, parseFile, fileBody, needsUpload, covered, pickDuplicates, byName, enabledFor, legacyOpen } from '../js/drivesync.js';
 
 test('pickMode: порядок правил', () => {
   const base = { rollback: false, enabled: true, legacyOpen: true, stored: '', hasToken: false, firestoreHasData: true, marker: false };
@@ -46,6 +46,41 @@ test('sameAccount: чужий або невідомий акаунт не про
   assert.equal(sameAccount('111', jwt('111')), true);
   assert.equal(sameAccount('111', jwt('222')), false);
   assert.equal(sameAccount('', jwt('111')), false);
+});
+
+test('jwtClaim: токени як від Google — base64url з «-» і «_», без доповнення, UTF-8', () => {
+  const sub = '108234567890123456789';                 // 21 цифра
+  const nonce = '0123456789abcdef0123456789abcdef';    // 32 hex
+  const name = 'Костянтин Коваленко ✓';
+  const b64u = s => Buffer.from(s).toString('base64url');
+  // Добираємо заповнювач, щоб стандартний base64 мав і «+», і «/», а довжина
+  // давала потрібну кількість «=» (0, 1 або 2) — ці «=» в base64url відкинуто.
+  const make = pad => {
+    for (let i = 0; i < 5000; i++) {
+      const json = JSON.stringify({ iss: 'https://accounts.google.com', sub, nonce, name, x: '?>~'.repeat(i % 7) + i });
+      const std = Buffer.from(json).toString('base64');
+      const want = (3 - Buffer.byteLength(json) % 3) % 3;
+      if (want === pad && std.includes('+') && std.includes('/')) return json;
+    }
+    throw new Error('не дібрали');
+  };
+  for (const pad of [0, 1, 2]) {
+    const json = make(pad);
+    const payload = b64u(json);
+    assert.ok(payload.includes('-') && payload.includes('_') && !payload.includes('='));
+    assert.equal(Buffer.from(json).toString('base64').endsWith('='.repeat(pad)), true);
+    const tok = b64u(JSON.stringify({ alg: 'RS256', kid: 'k' })) + '.' + payload + '.' + b64u('підпис');
+    assert.equal(jwtClaim(tok, 'sub'), sub);
+    assert.equal(jwtClaim(tok, 'nonce'), nonce);
+    assert.equal(jwtClaim(tok, 'name'), name);
+    assert.equal(jwtSub(tok), sub);
+    assert.equal(jwtClaim(tok, 'немає'), '');
+  }
+  const num = 'h.' + b64u(JSON.stringify({ sub: 12345, exp: 1 })) + '.s';
+  for (const bad of ['', 'a.b', 'a.!!!.c', 'h.' + b64u('не json {') + '.s', 'h..s', null, undefined])
+    assert.equal(jwtClaim(bad, 'sub'), '', String(bad));
+  assert.equal(jwtClaim(num, 'sub'), '');
+  assert.equal(jwtClaim(num, 'exp'), '');
 });
 
 test('файл: розбір, зіпсований і новіший за відомий', () => {

@@ -9,7 +9,7 @@ import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cleanRecs, listNames } from './logic.js';
 import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
-import { parseReturn, hasDriveScope, jwtSub, sameAccount, enabledFor, SCOPE } from './drivesync.js';
+import { parseReturn, hasDriveScope, jwtSub, jwtClaim, sameAccount, enabledFor, SCOPE } from './drivesync.js';
 import { drive } from './drive.js';
 import { t, getLang } from './i18n.js';
 
@@ -41,6 +41,7 @@ export const cloud = {
   available: !!FIREBASE,
   user: null,          // { uid, name, email }
   state: 'off',        // off | connecting | synced | offline | error
+  driveGranted: false, // у цьому сеансі щойно повернулися від Google з токеном Диска
   onChange(fn) { subs.add(fn); },
   // Чи хмара вже віддала свій стан сховища ('friends' | 'listdefs' | 'prefs'); без входу — false.
   synced: name => !!cloud.user && syncedNow.has(name),
@@ -104,7 +105,7 @@ function takeReturn() {
   const bad = pending?.kind === 'silent' ? { kind: 'silent', error: 'state' } : { error: 'state' };
   if (!expected.has(r.state)) return bad;
   // nonce усередині підписаного id_token має бути тим, що ми самі послали.
-  if (pending && r.idToken && jwtNonce(r.idToken) !== pending.nonce) return bad;
+  if (pending && r.idToken && jwtClaim(r.idToken, 'nonce') !== pending.nonce) return bad;
   const kind = pending?.kind || 'login';
   if (!r.idToken) return { kind, error: r.error || 'unknown' };
   // Токен Диска — лише коли людина справді дала доступ до теки (галочку могли зняти),
@@ -116,14 +117,6 @@ function takeReturn() {
   return kind === 'silent' ? { kind, access } : { kind, token: r.idToken, sub, access };
 }
 
-// nonce із середньої частини id_token; '' — не розібрали.
-function jwtNonce(idToken) {
-  try {
-    const part = String(idToken).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const nonce = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, '=')))?.nonce;
-    return typeof nonce === 'string' ? nonce : '';
-  } catch { return ''; }
-}
 const savedSub = () => { try { return localStorage.getItem(GSUB) || ''; } catch { return ''; } };
 // Вхід удався: запамʼятати акаунт Google і, якщо дали, токен Диска.
 function keepGoogle(sub, access) {
@@ -353,12 +346,18 @@ function signIn({ drive: wantDrive, silent = false } = {}) {
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
 }
 async function signOut() {
-  const c = await sdk();
-  await c.au.signOut(c.auth);
-  // Токен Диска, стан звірки й підказка акаунта йдуть разом із входом. Режим
-  // (mws.personal) лишається: без мітки входу все одно нічого не запуститься.
-  drive.forget();
-  try { localStorage.removeItem(GSUB); localStorage.removeItem(PENDING); } catch { /* нічого */ }
+  try {
+    const c = await sdk();
+    await c.au.signOut(c.auth);
+  } finally {
+    // Токен Диска, стан звірки й підказка акаунта йдуть разом із входом — навіть
+    // якщо Firebase не вийшов. Квиток state теж: тихий перехід, що зараз летить в
+    // іншій вкладці, не має повернутися повним входом. Режим (mws.personal)
+    // лишається: без мітки входу все одно нічого не запуститься.
+    drive.forget();
+    try { localStorage.removeItem(GSUB); localStorage.removeItem(PENDING); localStorage.removeItem(STATE); } catch { /* нічого */ }
+    document.cookie = 'mws_state=; Max-Age=0; Path=/; Secure; SameSite=Lax';
+  }
 }
 
 // Ім'я людини: на пристрої (працює й без мережі) і в акаунті (prefs.profile), щойно

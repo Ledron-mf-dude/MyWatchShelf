@@ -55,17 +55,26 @@ export function hasDriveScope(scopes) {
   return Array.isArray(scopes) && scopes.includes(SCOPE);
 }
 
-// sub (незмінний ідентифікатор акаунта Google) із середньої частини JWT; '' — не розібрали.
-export function jwtSub(idToken) {
+// Рядкове поле із середньої частини JWT (base64url без доповнення, UTF-8);
+// '' — токен не розібрали або поля немає чи воно не рядок. Підпис не перевіряється:
+// це робить Firebase, а нам треба лише прочитати sub і nonce.
+export function jwtClaim(idToken, name) {
   try {
-    const part = String(idToken).split('.')[1];
-    if (!part) return '';
+    const parts = String(idToken).split('.');
+    if (parts.length !== 3 || !parts[1]) return '';
+    const part = parts[1];
     const b64 = part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '=');
-    const sub = JSON.parse(atob(b64))?.sub;
-    return typeof sub === 'string' ? sub : '';
+    const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const v = JSON.parse(new TextDecoder().decode(bytes))?.[name];
+    return typeof v === 'string' ? v : '';
   } catch {
     return '';
   }
+}
+
+// sub (незмінний ідентифікатор акаунта Google); '' — не розібрали.
+export function jwtSub(idToken) {
+  return jwtClaim(idToken, 'sub');
 }
 
 // Токен видано тому самому акаунту, яким людина увійшла.

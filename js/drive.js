@@ -12,6 +12,7 @@ const STATE_KEY = 'mws.drive.state';
 const DEBOUNCE = 3000;                    // запис через 3 с після останньої місцевої зміни
 const TICK = 60000;                       // щохвилинна перевірка, поки вкладка на екрані
 const RETRY = [5000, 15000, 60000];       // повтор після помилки, далі щохвилини
+const REQ_TIMEOUT = 30000;                // довше запит не чекаємо
 const STOPPED = new Error('drive: зупинено');
 
 let base = 'https://www.googleapis.com';
@@ -21,8 +22,10 @@ let state = 'off';
 let active = false;
 let session = 0;                         // росте на кожен stop(): запити старого сеансу вже нічого не змінюють
 let halted = false;                      // був 401 — чекаємо нового setToken
+let tokGen = 0;                          // росте на кожен setToken: 401 від старого токена не зупиняє новий
 let fails = 0;
-let running = null, queued = null, lastOk = false, ranSession = 0;
+let running = null, queued = null, lastOk = false, ranSession = 0, ranTok = 0;
+const inflight = new Set();              // AbortController запитів у дорозі
 let debounce = null, tick = null, retry = null;
 const subs = new Set();
 const seen = new Set();                  // сховища, що в цьому сеансі вже отримали стан із Диска
@@ -38,28 +41,44 @@ function persist() {
 function setState(s) {
   if (s === state) return;
   state = s;
-  subs.forEach(fn => fn(s));
+  // Помилка підписника не має зламати цикл.
+  subs.forEach(fn => { try { fn(s); } catch { /* нічого */ } });
 }
 const fileState = name => (st.files[name] ||= { id: '', version: '', dirty: false });
 const online = () => globalThis.navigator?.onLine !== false;
 
-// Помилка запиту: status — код відповіді, net — мережа не відповіла зовсім.
-function failure(status, net = false) {
-  return Object.assign(new Error(`drive: ${status || 'мережа'}`), { status, net });
+// Помилка запиту: status — код відповіді, net — мережа не відповіла зовсім,
+// tokGen — з яким токеном ішов запит.
+function failure(status, net, tokGen) {
+  return Object.assign(new Error(`drive: ${status || 'мережа'}`), { status, net, tokGen });
 }
 
-// Один запит до Диска. Відповідь старого сеансу (після stop) відкидається.
+// Один запит до Диска. Завислий запит обривається за REQ_TIMEOUT (як збій мережі),
+// stop() обриває всі, що в дорозі; відповідь старого сеансу відкидається.
 async function req(method, path, { body, type, text = false } = {}) {
-  const my = session;
+  const my = session, myTok = tokGen;
   const headers = { Authorization: 'Bearer ' + (token()?.token || '') };
   if (type) headers['Content-Type'] = type;
-  let res;
-  try { res = await globalThis.fetch(base + path, { method, headers, body }); } catch { throw failure(0, true); }
-  if (my !== session) throw STOPPED;
-  if (!res.ok) throw failure(res.status);
-  const out = res.status === 204 ? null : text ? await res.text() : await res.json();
-  if (my !== session) throw STOPPED;
-  return out;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), REQ_TIMEOUT);
+  inflight.add(ctl);
+  try {
+    let res;
+    try { res = await globalThis.fetch(base + path, { method, headers, body, signal: ctl.signal }); } catch {
+      throw my !== session ? STOPPED : failure(0, true, myTok);
+    }
+    if (my !== session) throw STOPPED;
+    if (!res.ok) throw failure(res.status, false, myTok);
+    let out;
+    try { out = res.status === 204 ? null : text ? await res.text() : await res.json(); } catch {
+      throw my !== session ? STOPPED : failure(0, true, myTok);
+    }
+    if (my !== session) throw STOPPED;
+    return out;
+  } finally {
+    clearTimeout(timer);
+    inflight.delete(ctl);
+  }
 }
 
 // Вміст файла; null — файла вже немає (404).
@@ -113,8 +132,10 @@ async function syncStore(name, found) {
   }
   const { keep, drop } = pickDuplicates(found);
   let remote = null;
-  // Крок 2: завантажуємо, лише коли версія інша, ніж бачена, або є дублікати.
-  if (drop.length || keep.id !== f.id || !f.version || String(keep.version) !== f.version) {
+  // Крок 2: завантажуємо, коли версія інша, ніж бачена, або є дублікати. Перший раз
+  // у сеансі — завжди: збережена версія з минулого сеансу не доводить, що сховище
+  // справді її містить (запис у localStorage міг не вдатись, сховище могли очистити).
+  if (!seen.has(name) || drop.length || keep.id !== f.id || !f.version || String(keep.version) !== f.version) {
     const got = [];
     for (const file of [keep, ...drop]) {
       const text = await download(file.id);
@@ -172,7 +193,11 @@ async function cycle() {
     return ok;
   } catch (e) {
     if (e === STOPPED) return false;
-    if (e.status === 401) { halted = true; setState('paused'); return false; }
+    if (e.status === 401) {
+      // 401 на запит зі старим токеном не зупиняє новий: його цикл уже в черзі.
+      if (e.tokGen === tokGen) { halted = true; setState('paused'); }
+      return false;
+    }
     setState(e.net || !online() ? 'offline' : 'error');
     scheduleRetry();
     return false;
@@ -182,16 +207,17 @@ async function cycle() {
 const anyDirty = () => Object.values(st.files).some(f => f.dirty);
 
 // Цикли не накладаються: виклик під час циклу чекає його й запускає ще один,
-// лише якщо тим часом зʼявились незаписані зміни (або цикл був зі старого сеансу).
+// лише якщо тим часом зʼявились незаписані зміни (або цикл був зі старого сеансу
+// чи зі старим токеном).
 function syncNow() {
   if (running) {
     queued ||= running.then(() => {
       queued = null;
-      return anyDirty() || ranSession !== session ? syncNow() : lastOk;
+      return anyDirty() || ranSession !== session || ranTok !== tokGen ? syncNow() : lastOk;
     });
     return queued;
   }
-  ranSession = session;
+  ranSession = session; ranTok = tokGen;
   running = cycle().then(ok => { lastOk = ok; return ok; }).finally(() => { running = null; });
   return running;
 }
@@ -230,6 +256,7 @@ export const drive = {
       if (tok) globalThis.localStorage.setItem(TOKEN_KEY, JSON.stringify(tok));
       else globalThis.localStorage.removeItem(TOKEN_KEY);
     } catch { /* приватне вікно */ }
+    tokGen++;
     halted = false;
     if (tok && active) syncNow();
   },
@@ -263,6 +290,7 @@ export const drive = {
     session++;
     clearTimeout(debounce); clearTimeout(retry); clearInterval(tick);
     debounce = retry = tick = null;
+    inflight.forEach(c => c.abort());         // разом із ними знімаються й їхні таймери
     globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
     globalThis.removeEventListener?.('online', onOnline);
     setState('off');

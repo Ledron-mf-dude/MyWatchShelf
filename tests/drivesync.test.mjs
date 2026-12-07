@@ -109,20 +109,36 @@ const setGlobal = (name, value) => Object.defineProperty(globalThis, name, { val
 // можуть звірятися одночасно, не змішуючи свої сховища.
 function fakeDrive(devices) {
   const files = new Map();   // id → { id, name, version, createdTime, content }
-  const d = { files, expired: false, writes: 0, calls: 0, nextId: 1 };
+  const d = { files, devices, expired: false, writes: 0, calls: 0, nextId: 1 };
   const reply = (status, data) => ({
     ok: status >= 200 && status < 300, status,
     json: async () => data,
     text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
   });
   const meta = f => ({ id: f.id, name: f.name, version: String(f.version), createdTime: f.createdTime });
+  // Важелі для перевірок: hang — наступний запит висить, доки його не оборве signal;
+  // hold — наступний запит чекає на цю обіцянку; once401 — наступна відповідь 401;
+  // onRequest(method, url) — викликається перед обробкою кожного запиту.
   d.fetch = async (url, opts = {}) => {
+    assert.ok(opts.signal instanceof AbortSignal, 'запит без signal');
+    const aborted = new Promise((_, rej) => {
+      const fail = () => rej(new DOMException('aborted', 'AbortError'));
+      if (opts.signal.aborted) fail(); else opts.signal.addEventListener('abort', fail);
+    });
+    aborted.catch(() => {});
+    if (d.hang) { d.hang = false; await aborted; }
     const tok = /^Bearer (.+)$/.exec(opts.headers?.Authorization || '')?.[1];
     await new Promise(r => setImmediate(r));
+    const hold = d.hold;
+    d.hold = null;
+    if (hold) await Promise.race([hold, aborted]);
     d.calls++;
-    if (devices[tok]) setGlobal('localStorage', devices[tok]);
-    if (!devices[tok] || d.expired) return reply(401, { error: { code: 401 } });
+    const ls = d.devices[tok];
+    if (ls) setGlobal('localStorage', ls);
+    if (d.once401) { d.once401 = false; return reply(401, { error: { code: 401 } }); }
+    if (!ls || d.expired) return reply(401, { error: { code: 401 } });
     const u = new URL(url), method = opts.method || 'GET';
+    d.onRequest?.(method, u);
     if (u.pathname === '/drive/v3/files') {
       if (method === 'GET') return reply(200, { files: [...files.values()].map(meta) });
       if (method === 'POST') {
@@ -271,6 +287,143 @@ test('drive: два пристрої сходяться, порожній не �
   A.stop();
   B.stop();
   assert.equal(A.state, 'off');
+});
+
+// Один пристрій зі своїм localStorage і свіжим екземпляром drive.js. tag — імена
+// сховищ і токен пристрою; mod — екземпляр модуля (свій на кожен запуск, бо модуль
+// тримає стан). ls — готовий localStorage («перезапуск» того самого пристрою).
+async function oneDevice(t, tag, { drv, mod = tag, ls = memStorage(), start = true } = {}) {
+  setGlobal('localStorage', ls);
+  setGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} });
+  setGlobal('navigator', { onLine: true });
+  drv.devices['t' + tag] = ls;
+  setGlobal('fetch', drv.fetch);
+  const { makeSynced } = await import('../js/synced.js');
+  const clean = r => (typeof r?.id === 'string' ? r : null);
+  const s = Object.fromEntries(['entries', 'friends', 'listdefs', 'prefs'].map(n => [n, makeSynced(`${tag}.${n}`, clean)]));
+  const { drive } = await import(`../js/drive.js?${mod}`);
+  drive.configure({ base: 'https://drive.test', stores: s });
+  if (!drive.token()) drive.setToken({ token: 't' + tag, exp: Date.now() + 3_600_000, sub: 's1' });
+  t.after(() => drive.stop());
+  if (start) assert.equal(await drive.start('u1'), true);
+  return { drive, s, ls };
+}
+const ids = recs => recs.map(r => r.id).sort();
+const sameRecs = (a, b) => assert.deepEqual([...a].sort((x, y) => (x.id < y.id ? -1 : 1)), [...b].sort((x, y) => (x.id < y.id ? -1 : 1)));
+
+test('drive: перезапуск зі збереженою версією, але застарілим сховищем — не затирає Диск', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const drv = fakeDrive({});
+  const A = await oneDevice(t, 'c1', { drv });
+  A.s.entries.save('a1', { title: 'з A' });
+  assert.equal(await A.drive.syncNow(), true);
+  const B = await oneDevice(t, 'c2', { drv });
+  assert.deepEqual(ids(B.s.entries.raw()), ['a1']);
+  B.drive.stop();
+  // «Перезавантаження» B: стан звірки (з тією самою версією) і токен уціліли,
+  // а сховище — ні (запис у localStorage не вдався або сховище очистили).
+  const ls2 = memStorage();
+  for (const k of ['mws.drive.state', 'mws.drive.token']) ls2.setItem(k, B.ls.getItem(k));
+  const B2 = await oneDevice(t, 'c2', { drv, mod: 'c2-reload', ls: ls2, start: false });
+  assert.equal(B2.s.entries.raw().length, 0);
+  assert.equal(await B2.drive.start('u1'), true);
+  assert.deepEqual(ids(B2.s.entries.raw()), ['a1']);               // перший цикл сеансу таки завантажив
+  B2.s.entries.save('b9', { title: 'з B' });
+  assert.equal(await B2.drive.syncNow(), true);
+  assert.deepEqual(ids(drv.recs('entries.json')), ['a1', 'b9']);
+});
+
+test('drive: 401 від запиту зі старим токеном не зупиняє новий; збій підписника не ламає цикл', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const drv = fakeDrive({});
+  const A = await oneDevice(t, 'd1', { drv });
+  A.drive.onState(() => { throw new Error('підписник зламався'); });
+  let release;
+  drv.hold = new Promise(r => { release = r; });
+  drv.once401 = true;
+  const p = A.drive.syncNow();                                      // запит списку завис зі старим токеном
+  A.drive.setToken({ token: 'td1', exp: Date.now() + 7_200_000, sub: 's1' });   // тим часом прийшов новий
+  release();
+  assert.equal(await p, false);                                     // старий цикл отримав 401
+  assert.equal(await A.drive.syncNow(), true);                      // а з новим токеном звірка йде далі
+  assert.equal(A.drive.state, 'ok');
+});
+
+test('drive: завислий запит обривається за 30 с; stop() обриває запит без «офлайн»', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const drv = fakeDrive({});
+  const A = await oneDevice(t, 'e1', { drv });
+  drv.hang = true;
+  const p = A.drive.syncNow();
+  await new Promise(r => setImmediate(r));
+  t.mock.timers.tick(29_999);
+  await new Promise(r => setImmediate(r));
+  assert.equal(A.drive.state, 'syncing');
+  t.mock.timers.tick(1);
+  assert.equal(await p, false);
+  assert.equal(A.drive.state, 'offline');
+  assert.equal(await A.drive.syncNow(), true);                      // наступний цикл не заблокований
+  drv.hang = true;
+  const q = A.drive.syncNow();
+  await new Promise(r => setImmediate(r));
+  A.drive.stop();
+  assert.equal(await q, false);
+  assert.equal(A.drive.state, 'off');                               // не 'offline' і без повтору
+});
+
+test('drive: дублікати, зниклий під час запису файл, зміна під час запису, новіша версія файла', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const drv = fakeDrive({});
+  const A = await oneDevice(t, 'g1', { drv });
+  const a1 = A.s.entries.save('a1', { title: 'з A' });
+  assert.equal(await A.drive.syncNow(), true);
+
+  // Дублікат entries.json (другий пристрій створив одночасно) з іншим записом:
+  // після звірки — один файл (найстаріший) з обома записами, другий видалено.
+  const orig = drv.file('entries.json').id;
+  const x1 = { id: 'x1', title: 'з дубліката', updated: 7 };
+  drv.files.set('dup', { id: 'dup', name: 'entries.json', version: 1, createdTime: '2999-01-01T00:00:00Z', content: fileBody([x1]) });
+  assert.equal(await A.drive.syncNow(), true);
+  const left = [...drv.files.values()].filter(f => f.name === 'entries.json');
+  assert.deepEqual(left.map(f => f.id), [orig]);
+  sameRecs(drv.recs('entries.json'), [a1, x1]);
+  sameRecs(A.s.entries.raw(), [a1, x1]);
+
+  // Файл зник між списком і записом (404 на PATCH) → створено наново з пристрою.
+  const a2 = A.s.entries.save('a2', { title: 'ще' });
+  drv.onRequest = (method, u) => { if (method === 'PATCH' && u.pathname.endsWith('/' + orig)) drv.files.delete(orig); };
+  assert.equal(await A.drive.syncNow(), true);
+  drv.onRequest = null;
+  assert.notEqual(drv.file('entries.json').id, orig);
+  assert.equal([...drv.files.values()].filter(f => f.name === 'entries.json').length, 1);
+  sameRecs(drv.recs('entries.json'), [a1, x1, a2]);
+  sameRecs(A.s.entries.raw(), [a1, x1, a2]);
+  assert.equal(JSON.parse(A.ls.getItem('mws.drive.state')).files.entries.dirty, false);
+
+  // Місцева зміна посеред запису: у цей запис вона не потрапила, позначка лишається,
+  // наступний цикл її дописує.
+  A.s.entries.save('a3', { title: 'перед записом' });
+  let a4;
+  drv.onRequest = (method) => { if (method === 'PATCH') { drv.onRequest = null; a4 = A.s.entries.save('a4', { title: 'під час запису' }); } };
+  assert.equal(await A.drive.syncNow(), true);
+  assert.equal(ids(drv.recs('entries.json')).includes('a4'), false);
+  assert.equal(JSON.parse(A.ls.getItem('mws.drive.state')).files.entries.dirty, true);
+  assert.equal(await A.drive.syncNow(), true);
+  assert.deepEqual(drv.recs('entries.json').find(r => r.id === 'a4'), a4);
+  assert.equal(JSON.parse(A.ls.getItem('mws.drive.state')).files.entries.dirty, false);
+
+  // Файл записала новіша версія сайту (v: 2): не чіпаємо ні файл, ні сховище.
+  const before = A.s.entries.raw();
+  const newer = JSON.stringify({ v: 2, recs: [{ id: 'z', updated: 1 }], extra: true });
+  drv.file('entries.json').content = newer;
+  drv.file('entries.json').version++;
+  A.s.entries.save('a5', { title: 'після' });
+  const writes = drv.writes;
+  assert.equal(await A.drive.syncNow(), false);
+  assert.equal(A.drive.state, 'error');
+  assert.equal(drv.file('entries.json').content, newer);
+  assert.equal(drv.writes, writes);
+  sameRecs(A.s.entries.raw().filter(r => r.id !== 'a5'), before);
 });
 
 test('enabledFor і legacyOpen', () => {

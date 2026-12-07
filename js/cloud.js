@@ -8,7 +8,7 @@ import { FIREBASE, GOOGLE_CLIENT_ID, SITE_URL, PERSONAL } from './config.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cleanRecs, listNames } from './logic.js';
-import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady, sourceSynced } from './social.js';
+import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady, sourceSynced, staleDevice } from './social.js';
 import { parseReturn, hasDriveScope, jwtSub, jwtClaim, sameAccount, enabledFor, SCOPE,
   pickMode, legacyOpen, tokenFresh, storedMode, withoutMarker, hasMarker, headerState, MARKER,
   fallbackMode, canSaveMode, maySilent, silentMode, signinAfterTry } from './drivesync.js';
@@ -71,6 +71,8 @@ export const cloud = {
   // У local із moved (дані вже на Диску, а тут дозволу ще немає) — false: джерело — Диск.
   synced: name => sourceSynced({ signedIn: !!cloud.user, mode: cloud.mode, moved: cloud.moved,
     driveHas: drive.synced(name), legacyHas: syncedNow.has(name) }),
+  // Застарілий пристрій (local, а дані вже на Диску): записи в друзів і добірки заборонені.
+  stale: () => staleDevice({ signedIn: !!cloud.user, mode: cloud.mode, moved: cloud.moved }),
   connectDrive: () => signIn({ drive: true }),
   // Чи людина зараз чимось зайнята (відкрите вікно, меню, поле вводу) — тоді
   // автоматичний тихий перехід не йде. Функцію дає app.js: про інтерфейс cloud.js не знає.
@@ -171,6 +173,9 @@ function init() {
   // Звірка з Диском працює з тими самими сховищами, що й синхронізація з Firestore.
   const stores = { entries: store, friends, listdefs, prefs };
   drive.configure(EMU ? { base: location.origin + '/__drive', stores } : { stores });
+  // Страховка в самих сховищах друзів і добірок: на застарілому пристрої (cloud.stale())
+  // місцевий запис не проходить (дії людини перевіряють це й самі, з поясненням).
+  for (const s of [friends, listdefs]) s.setGuard(() => !cloud.stale());
   if (!FIREBASE) return;
   try {
     const q = new URLSearchParams(location.search);

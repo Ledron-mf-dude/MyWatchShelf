@@ -34,7 +34,45 @@ test('synced: мітка видалення з нечисловим updated не
   assert.equal(s.get('a').v, 1);
 });
 
-const E = (id, o = {}) => sanitize({ id, title: id, kind: 'series', updated: 1, ...o });
+test('synced: запобіжник — поки джерело не віддало стан, місцеві save/remove нічого не пишуть', () => {
+  const s = makeSynced('t-guard', r => (typeof r?.id === 'string' ? r : null));
+  const local = [], changed = [];
+  s.onLocal(r => local.push(r.id)); s.onChange(() => changed.push(1));
+  s.save('a', { v: 1 });
+  let open = false;
+  s.setGuard(() => open);
+  // закрито: ні запису, ні мітки видалення, ні подій (нічого не поїде на Диск чи у Firestore)
+  assert.equal(s.save('a', { v: 2 }), null);
+  assert.equal(s.save('b', { v: 1 }), null);
+  s.remove('a');
+  assert.equal(s.get('a').v, 1);
+  assert.equal(s.get('b'), null);
+  assert.deepEqual(local, ['a']);
+  assert.equal(changed.length, 1);
+  // стан із хмари приходить і тоді — його запобіжник не стримує
+  assert.equal(s.applyRemote([{ id: 'c', v: 1, updated: 5 }]), true);
+  assert.equal(s.get('c').v, 1);
+  // відкрито — як завжди
+  open = true;
+  assert.equal(s.save('a', { v: 3 }).v, 3);
+  s.remove('c');
+  assert.equal(s.get('c'), null);
+  assert.deepEqual(local, ['a', 'a', 'c']);
+});
+
+test('staleDevice: лише local + moved з входом; legacy, drive, local без moved і гість — ні', () => {
+  const { staleDevice } = social;
+  assert.equal(staleDevice({ signedIn: true, mode: 'local', moved: true }), true);
+  assert.equal(staleDevice({ signedIn: true, mode: 'local', moved: false }), false);
+  // офлайн у legacy чи drive до першого стану — записи як і раніше дозволені
+  for (const mode of ['legacy', 'drive', '']) {
+    assert.equal(staleDevice({ signedIn: true, mode, moved: false }), false);
+    assert.equal(staleDevice({ signedIn: true, mode, moved: true }), false);
+  }
+  assert.equal(staleDevice({ signedIn: false, mode: 'local', moved: true }), false);
+});
+
+const E =(id, o = {}) => sanitize({ id, title: id, kind: 'series', updated: 1, ...o });
 test('filterSort: кілька типів одночасно', () => {
   const list = [E('tt0000001', { kind: 'anime' }), E('tt0000002', { kind: 'movie', type: 'movie' }), E('tt0000003')];
   assert.deepEqual(filterSort(list, { kinds: ['anime', 'series'] }, 'title', 1).map(e => e.id), ['tt0000001', 'tt0000003']);

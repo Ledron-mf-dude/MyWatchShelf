@@ -297,6 +297,11 @@ export const canWrite = (signedIn, synced) => !signedIn || !!synced;
 // local — пристрій сам є джерелом, крім випадку moved: дані вже на Диску людини (переніс
 // інший пристрій), а цей Диска не бачить — тоді його сховища застарілі чи порожні, і
 // записи з них за часом затерли б справжні. Як і drive без стану, — «ще ні».
+// Застарілий пристрій: людина ввійшла, режим local, а її дані вже на Диску (переніс інший
+// пристрій) — тут друзі й добірки застарілі чи порожні, тож місцеві записи в них
+// заборонені зовсім (і офлайн теж). В усіх інших режимах — false: там нічого не змінюється.
+export const staleDevice = ({ signedIn, mode, moved }) => !!signedIn && mode === 'local' && !!moved;
+
 export function sourceSynced({ signedIn, mode, moved, driveHas, legacyHas }) {
   if (!signedIn) return false;
   if (mode === 'drive') return !!driveHas;

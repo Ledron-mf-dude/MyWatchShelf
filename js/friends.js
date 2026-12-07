@@ -9,7 +9,7 @@ import { t, tn } from './i18n.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cloud } from './cloud.js';
-import { setCardExtra, syncingToast } from './panel.js';
+import { setCardExtra, syncingToast, staleStop } from './panel.js';
 import { app, icon, ph, remember, closeOverlay, toast, promptBox, confirmBox } from './ui.js';
 
 const blank = () => ({ name: '', items: {} });
@@ -459,6 +459,9 @@ const addedToast = (id, name) => {
 export const friendActions = {
   // З екрана «Люди» (v — uid того, хто додав мене чи оцінив мій список) або зі сторінки списку.
   'friend-keep': v => {
+    // Запис друга бере поля з того, що лежить у friends: на застарілому пристрої (staleStop)
+    // вони переписали б справжні — не запамʼятовуємо (з поясненням).
+    if (staleStop()) return;
     if (v) {
       const c = socialCache.get(), name = ownOf(c.followers, v)?.name || ownOf(c.replies, v)?.name || '';
       addLive(v, name);
@@ -809,10 +812,11 @@ Object.assign(friendActions, {
   'fr-who-table': v => { Object.assign(fr, { tab: 'table', who: v, kind: 'all' }); location.hash = '#/friends'; },
   // Прибрати з підказок «Тебе додали» / «Оцінили твої списки»; повернути — зі списку прихованих.
   'fr-mute': v => {
+    if (staleStop()) return;
     const c = socialCache.get(), was = friends.get(v), name = was?.name || ownOf(c.followers, v)?.name || ownOf(c.replies, v)?.name || '';
     friends.save(v, { uid: v, name, kind: 'live', follow: false, kept: false, friend: false, hide: true, added: was?.added || Date.now(), lists: [] });
     manageDone();
-    toast(t('fr.muted', { name: name || t('fr.unsigned') }), { label: t('restore'), action: () => { friends.save(v, { hide: false }); manageDone(); } });
+    toast(t('fr.muted', { name: name || t('fr.unsigned') }), { label: t('restore'), action: () => { if (staleStop()) return; friends.save(v, { hide: false }); manageDone(); } });
   },
   // Розгорнути / згорнути друзів у картці: на місці, без перемальовування картки.
   'fr-facts': (v, el) => {
@@ -850,18 +854,19 @@ Object.assign(friendActions, {
   // неможливо (немає входу чи мережі, запис не пройшов), кажемо про це прямо.
   'fr-del': async v => {
     const f = friends.get(v);
-    if (!f) return;
+    if (!f || staleStop()) return;
     const name = friendName(v, f);
     if (f.kind === 'snap') {
       // знімок повернути не можна: його тайтли лежать лише в цьому записі
       if (!await confirmBox({ title: t('fr.snap.del.title'), text: t('fr.snap.del.text'), ok: t('fr.snap.del'), danger: true })) return;
+      if (staleStop()) return;   // поки питали, стан міг змінитись
       friends.remove(v);
       socialCache.set(prunedCache());
       if (fr.page === v) location.hash = '#/friends'; else manageDone();
       return;
     }
     const res = await confirmBox({ title: t('fr.hide.title', { name }), text: t('fr.hide.text'), ok: t('fr.hide'), check: { label: t('fr.hide.check'), ok: t('fr.hide.del'), danger: true } });
-    if (!res) return;
+    if (!res || staleStop()) return;
     friends.remove(v);
     socialCache.set(prunedCache());
     cloud.unfollow(v).catch(e => console.warn('прибрати з друзів', e));   // у людини зникає «тебе додали»
@@ -880,6 +885,7 @@ Object.assign(friendActions, {
   // Мітка видалення імені не має: ім'я підтягнеться з відповіді, коли вона є (friendTable).
   // Запам'ятане в людини (kept, lists) мітка зберегла — повертаємо його й знову показуємо.
   'fr-restore': v => {
+    if (staleStop()) return;
     const hid = friends.get(v);
     if (hid?.hide) { friends.save(v, { hide: false }); return manageDone(); }   // лише прибраний з підказок
     const gone = friends.raw().find(f => f.id === v && f.deleted && !SNAP_ID.test(v));

@@ -252,6 +252,10 @@ export const cardActions = {
   },
   refresh: () => refreshMeta(ui.overlay.id, { loud: true }),
   'list-toggle': v => {
+    // Добірки живуть і в listdefs (умови, ручні plus/minus, ключ, «особиста»), а застарілий
+    // пристрій (staleStop) не знає навіть, чи ця добірка за умовами: мітку не міняємо
+    // зовсім (картка лишається, як була) — інакше застарілий запис переміг би справжній.
+    if (staleStop()) return;
     const id = ui.overlay.id, e = store.get(id), cur = e.lists || [], on = !cur.includes(v);
     // умови читаємо до запису: зі зняттям останньої мітки вони зникають разом із добіркою
     const def = condDef(v);
@@ -262,6 +266,8 @@ export const cardActions = {
     listdefs.save(def.id, manualNote(def, id, listMatch([e], def.f).length > 0, on));
   },
   'list-new': async () => {
+    // нова добірка — так само, як і в діалозі «Нова добірка»: не на застарілому пристрої
+    if (staleStop()) return;
     const id = ui.overlay.id;
     const raw = await promptBox({ title: t('list.new'), text: t('list.new.text'), placeholder: t('list.new.ph'), ok: t('list.create') });
     const name = (raw || '').slice(0, 40).trim();
@@ -471,14 +477,23 @@ export const ANTI_LIST = ' anti';
 export const sharePool = (all, l) => (l === ANTI_LIST ? antiPool(all) : l ? all.filter(e => (e.lists || []).includes(l)) : all.filter(e => e.rec));
 // Чи список особистий: '' — «Раджу», ANTI_LIST — «Не раджу», інакше назва добірки.
 export const listPriv = l => (l === ANTI_LIST ? !!prefs.get('lists')?.antiPriv : l ? !!listdefs.get(defId(l))?.priv : !!prefs.get('lists')?.recPriv);
-// Запис заборонено, бо сховище ще не отримало стан хмари (canWrite === false). У режимі
-// Диска на паузі чи без входу, а також коли дані вже на Диску, а тут його ще не
-// підключено, — пояснення з кнопкою, що це лагодить (та сама дія, що в меню акаунта;
-// її реєструє app.js); інакше — звичне «ще синхронізується».
+// Запис заборонено, бо сховище ще не отримало стан хмари (canWrite === false), або це
+// пристрій, чиї дані вже на Диску, а тут його ще не підключено (staleStop). У режимі
+// Диска на паузі чи без входу й на такому пристрої — пояснення з кнопкою, що це лагодить
+// (та сама дія, що в меню акаунта; її реєструє app.js); інакше — звичне «ще синхронізується».
 export function syncingToast() {
   const n = lockNote({ mode: cloud.mode, drive: cloud.drive, moved: cloud.moved });
   if (!n.act) return toast(t(n.text));
   toast(t(n.text), { label: t(n.label), action: () => actions[n.act]?.() });
+}
+// Пристрій у local, а дані людини вже на її Диску (переніс інший пристрій), і тут Диск ще
+// не підключено (cloud.stale()): друзі й добірки тут застарілі чи порожні, і запис із них
+// переміг би за часом справжній. Дія людини тоді не виконується — пояснення з кнопкою
+// «Підключити Диск»; true — зупинились. В інших режимах нічого не змінює.
+export function staleStop() {
+  if (!cloud.stale()) return false;
+  syncingToast();
+  return true;
 }
 const visNow = () => listVis(listdefs.list(), prefs.get('lists'));
 // Перемикач «публічний / особистий» — один клік; помилились — «Повернути».
@@ -761,6 +776,9 @@ function buildTick(id) {
 function buildSave() {
   const o = ui.overlay;
   if (o?.type !== 'build') return;
+  // Запис добірки (умови, ключ, «особиста») будується з того, що лежить у listdefs: на
+  // застарілому пристрої він переміг би справжній. Діалог лишається відкритим.
+  if (staleStop()) return;
   buildYears();   // рік могли щойно вписати — застосуємо, не чекаючи таймера
   const all = store.list(), name = o.name.trim().slice(0, 40);
   const picked = [...buildPicked(o)].filter(id => store.get(id));
@@ -836,6 +854,9 @@ export const buildActions = {
 // видалення поїхала б у хмару.
 store.onLocal((entry, what) => {
   if (what !== 'user' || cloud.state === 'connecting') return;
+  // Застарілий пристрій (staleStop) — мовчки не прибираємо: мітки видалення
+  // з неповного пристрою стерли б справжні добірки.
+  if (cloud.stale()) return;
   const names = new Set(listNames(store.list()));
   for (const d of listdefs.list()) if (!names.has(d.name)) listdefs.remove(d.id);
 });

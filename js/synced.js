@@ -37,15 +37,21 @@ export function makeSynced(name, clean, keep = () => ({})) {
   const emit = () => subs.forEach(fn => fn());
   const emitLocal = rec => localSubs.forEach(fn => fn(rec));
   const save = () => persist(KEY, recs);
+  // Другий шар захисту: чи можна зараз писати сюди місцеві зміни. Функцію дає cloud.js
+  // (сховище про хмару не знає): на застарілому пристрої (дані вже на Диску, а тут його
+  // не підключено) запис переміг би за часом справжній. Дії людини перевіряють це самі
+  // й показують пояснення; тут лише страховка для місця, яке забуло перевірити.
+  let guard = () => true;
 
   const s = {
     onChange(fn) { subs.add(fn); },
     onLocal(fn) { localSubs.add(fn); },
+    setGuard(fn) { guard = fn; },
     raw: () => Object.values(recs),
     list: () => Object.values(recs).filter(r => !r.deleted),
     get: id => (recs[id] && !recs[id].deleted ? recs[id] : null),
     save(id, patch) {
-      if (id === '__proto__') return null;
+      if (id === '__proto__' || !guard()) return null;
       const next = clean({ ...(recs[id] && !recs[id].deleted ? recs[id] : {}), ...patch, id, updated: Date.now() });
       if (!next) return null;
       recs[id] = next; save(); emit(); emitLocal(next);
@@ -54,7 +60,7 @@ export function makeSynced(name, clean, keep = () => ({})) {
     // Видалене лишається міткою: інакше стара копія на іншому пристрої
     // воскресила б викинутий запис.
     remove(id) {
-      if (id === '__proto__') return;
+      if (id === '__proto__' || !guard()) return;
       const next = { id, deleted: true, updated: Date.now(), ...keep(recs[id] || {}) };
       recs[id] = next; save(); emit(); emitLocal(next);
     },

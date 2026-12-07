@@ -7,7 +7,7 @@ import { listdefs, prefs, defId } from './synced.js';
 import { listDiff } from './social.js';
 import { cloud } from './cloud.js';
 import { app, icon, ph, toast, confirmBox, promptBox } from './ui.js';
-import { sharePool, shareLink, openShare, filterText, condDef, listPriv, visChip, ANTI_LIST } from './panel.js';
+import { sharePool, shareLink, openShare, filterText, condDef, listPriv, visChip, ANTI_LIST, staleStop } from './panel.js';
 
 // name: '' — загальні рекомендації, ANTI_LIST — автоматичний «не раджу» (обидва без
 // редагування й видалення), інакше — назва добірки.
@@ -66,8 +66,11 @@ export const shareActions = {
   },
   // Добірка — це мітка на записах: знімаємо її, самі записи лишаються на полиці.
   'sh-drop': async v => {
+    // разом із мітками прибирається й запис добірки — не на застарілому пристрої (staleStop)
+    if (staleStop()) return;
     const rows = sharePool(store.list(), v);
     if (!await confirmBox({ title: t('sh.drop.title', { name: v }), text: t(cloud.user ? 'sh.drop.text' : 'sh.drop.text.snap', { n: rows.length }), ok: t('sh.drop'), danger: true })) return;
+    if (staleStop()) return;   // поки питали, стан міг змінитись
     for (const e of rows) { const c = store.get(e.id); if (c) store.save(c.id, { lists: (c.lists || []).filter(l => l !== v) }); }
     if (listdefs.get(defId(v))) listdefs.remove(defId(v));
     toast(t('sh.dropped', { name: v }));

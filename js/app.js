@@ -3,17 +3,17 @@ import { esc, decodeRecs, recsHash, listView, fmtScore, ANTI_KEY } from './logic
 import { t, tn, setLang, getLang, LANGS } from './i18n.js';
 import { store } from './store.js';
 import { cloud } from './cloud.js';
-import { $, $$, app, layer, icon, toast, hideToast, ui, actions, on, closeOverlay, recall, promptBox, confirmBox, selects } from './ui.js';
+import { $, $$, app, layer, icon, toast, hideToast, ui, actions, on, closeOverlay, recall, promptBox, confirmBox, noticeBox, selects } from './ui.js';
 import * as catalog from './meta.js';
 import { view, renderHome, renderLibrary, updateLibrary, renderDiscover, resetDiscover, loadDiscover, drawDiscover, renderStats, renderRecs, updateRecs, retryHome, retryDiscover } from './views.js';
 import {
   openCard, openPreview, openPalette, openShare, drawCard, plus, addItem, addFromPreview, pickResult, dropUrl, palKind,
-  cardActions, buildActions, loadDemo, flushCard, palRetry, closeAsk,
+  cardActions, buildActions, loadDemo, flushCard, palRetry, closeAsk, syncingToast,
 } from './panel.js';
 import { renderCalendar, pickActions, wrapActions } from './extras.js';
 import { replyActions, friendActions, loadReplyState, leaveReplies, refreshReplies, flushReplies, resendReplies, replayOutbox, takeScore, keepOffer, ownPreview, social, renderFriends, setFriendPage } from './friends.js';
 import { renderShare, shareActions } from './shared.js';
-import { goneStep, nameStep, defaultName } from './social.js';
+import { goneStep, nameStep, defaultName, driveRow, stateKey, moveAsk, untilDate } from './social.js';
 import { prefs } from './synced.js';
 
 const S = store.settings;
@@ -39,7 +39,8 @@ function applyLang() {
   document.documentElement.lang = getLang();
   $('.skip').textContent = t('skip');
 }
-const stateText = () => t('state.' + (cloud.available ? cloud.state : 'local'));
+const stateText = () => t('state.' + stateKey({ available: cloud.available, state: cloud.state, mode: cloud.mode, drive: cloud.drive }));
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const initial = u => esc((u.name || u.email || '?').trim()[0].toUpperCase());
 
 // ── шапка й нижня навігація ───────────────────────────────────────
@@ -78,6 +79,7 @@ function toggleMenu(force) {
         ? `<div class="who"><span class="avatar lg">${initial(u)}</span><div><b>${esc(u.name || t('menu.google'))}</b><small>${esc(u.email)}</small><em class="st-${cloud.state}"><i class="state"></i>${stateText()}</em></div></div>`
         : `<div class="who signin"><p>${t('menu.signin.text')}</p><button class="btn primary" data-act="signin">${icon('user')}${t('menu.signin')}</button></div>`)
         : `<div class="who"><p>${t('menu.local.text')}</p></div>`}
+      ${u ? driveLine() : ''}
       <hr>${recs ? '' : `
       <button data-act="go" data-v="calendar">${icon('calendar')}${t('nav.calendar')}</button>
       <button data-act="go" data-v="discover">${icon('compass')}${t('nav.discover')}</button>
@@ -94,6 +96,40 @@ function toggleMenu(force) {
       ${u ? `<hr><button data-act="signout">${icon('logout')}${t('menu.signout')}</button>` : ''}`;
   }
   menu.hidden = !open;
+}
+// Рядок про Диск під блоком акаунта (не більше одного): де копія особистого й кнопка,
+// яка це міняє. Без нової схеми (driveFor порожній) рядка немає.
+function driveLine() {
+  const s = cloud.scheme();
+  const row = driveRow({ signedIn: !!cloud.user, mode: cloud.mode, drive: cloud.drive, moved: cloud.moved, enabled: s.enabled });
+  if (!row) return '';
+  const date = row.until ? untilDate(s.until, getLang()) : '';
+  return `<div class="who drive">${row.text ? `<p>${esc(t(row.text))}</p>` : ''}${date ? `<p class="small">${esc(t('drive.notice.until', { date }))}</p>` : ''}
+        <button class="btn primary" data-act="${row.act}">${esc(t(row.label))}</button></div>`;
+}
+
+// Вікно «перенеси на Диск» нинішньому користувачу (legacy): один раз на uid, коли список
+// уже синхронізовано й на екрані, не на чужому списку, не поверх вікна, картки чи меню.
+// «Не зараз» лише закриває — далі той самий вибір живе рядком у меню.
+const ASKED = 'mws.drive.asked';
+let moveOpen = false;
+async function offerMove() {
+  const u = cloud.user;
+  if (!u || moveOpen) return;
+  let asked = '';
+  try { asked = localStorage.getItem(ASKED) || ''; } catch { return; }   // без сховища «один раз» не вийде — не питаємо зовсім
+  const busy = !!ui.overlay || !!$('.modal-wrap') || $$('.pop').some(p => !p.hidden) || !!document.activeElement?.matches?.('input,textarea');
+  if (!moveAsk({ mode: cloud.mode, enabled: cloud.scheme().enabled, moveFailed: cloud.moveFailed, asked, uid: u.uid, state: cloud.state, route: view.route, busy })) return;
+  try { localStorage.setItem(ASKED, u.uid); } catch { return; }
+  moveOpen = true;
+  let yes = false;
+  try { yes = await noticeBox({ kind: 'move', until: untilDate(cloud.scheme().until, getLang()) }); } finally { moveOpen = false; }
+  // поки вікно було відкрите, людина могла вийти чи вже перенести з іншої вкладки
+  if (yes && cloud.user?.uid === u.uid && cloud.mode === 'legacy') connectDrive();
+}
+// Перехід до Google по дозвіл на Диск (і для перенесення, і для «Підключити»).
+function connectDrive() {
+  try { cloud.connectDrive(); } catch (err) { toast(t('toast.signin.fail', { e: err.message }), { ms: 5000 }); }
 }
 
 // ── маршрути ──────────────────────────────────────────────────────
@@ -206,6 +242,7 @@ async function route() {
   leaveReplies();   // стан оцінювання чужого списку за межами його сторінки не живе
   setTitle(); drawChrome(); draw();
   scrollTo(0, 0);
+  offerMove();
 }
 
 // ── дії ───────────────────────────────────────────────────────────
@@ -246,7 +283,26 @@ on({
   close: closeAsk,
   add: openPalette,
   menu: () => toggleMenu(),
-  signin: () => { try { cloud.signIn(); } catch (err) { toast(t('toast.signin.fail', { e: err.message }), { ms: 5000 }); } },
+  // Коли нова схема може стосуватись людини — спершу вікно-пояснення: «Продовжити» —
+  // вхід із дозволом на Диск, «Не зараз» — вхід без нього. Інакше — як завжди, без вікна.
+  signin: async () => {
+    let drive;
+    if (cloud.scheme().offer) drive = await noticeBox({ kind: 'signin' });
+    try { cloud.signIn(drive === undefined ? undefined : { drive }); } catch (err) { toast(t('toast.signin.fail', { e: err.message }), { ms: 5000 }); }
+  },
+  // Диск: кнопки рядка в меню (і в повідомленні про заблокований запис)
+  'drive-move': async () => {
+    if (await noticeBox({ kind: 'move', until: untilDate(cloud.scheme().until, getLang()) })) connectDrive();
+  },
+  'drive-connect': async () => { if (await noticeBox({ kind: 'connect' })) connectDrive(); },
+  // людина вже погодилась на Диск — вікна не треба, одразу до Google
+  'drive-signin': () => { try { cloud.signIn({ drive: true }); } catch (err) { toast(t('toast.signin.fail', { e: err.message }), { ms: 5000 }); } },
+  'drive-refresh': () => {
+    let left = false;
+    try { left = cloud.refreshDrive(); } catch (err) { return void toast(t('toast.signin.fail', { e: err.message }), { ms: 5000 }); }
+    // без мережі тихий перехід не йде — кажемо чому, а не мовчимо
+    if (!left && navigator.onLine === false) toast(cap(t('state.offline')));
+  },
   signout: async () => {
     if (await confirmBox({ title: t('signout.title'), text: t('signout.text'), ok: t('menu.signout') })) {
       await cloud.signOut(); toast(t('toast.signedout'));
@@ -262,7 +318,7 @@ on({
   // З входом ім'я обов'язкове: порожнє не зберігаємо. Поки налаштування не приїхали з
   // хмари, не міняємо: ім'я з акаунта потім затерло б щойно вписане.
   name: async () => {
-    if (cloud.user && !cloud.synced('prefs')) return void toast(t('toast.syncing'));
+    if (cloud.user && !cloud.synced('prefs')) return void syncingToast();
     const v = await promptBox({ title: t('menu.name'), text: t('name.text'), value: S.name || defaultName(cloud.user?.email), placeholder: t('name.ph') });
     if (v === null) return;
     if (!v && cloud.user) return void toast(t('name.required'), { ms: 4200 });
@@ -388,7 +444,7 @@ function redraw() {
 }
 // Поки відкрита картка, сторінку під нею не перемальовуємо (щоб не
 // смикались ряди й зображення) — зробимо це, коли картку закриють.
-ui.afterClose = () => { if (ui.dirty) { ui.dirty = false; refresh(); } };
+ui.afterClose = () => { if (ui.dirty) { ui.dirty = false; refresh(); } offerMove(); };
 store.onChange(() => {
   if (ui.overlay) {
     ui.dirty = true;
@@ -429,6 +485,7 @@ let greeted = false;
 cloud.onChange(() => {
   drawChrome();
   syncName();
+  offerMove();   // після syncName: вікно імені, якщо воно відкрилось, має перевагу
   if (view.route === 'home' && !ui.overlay) draw();
   // увійшли чи вийшли на чужому списку — оцінки завантажуємо наново, а шкала
   // з'являється одразу, щойно відомо, хто це
@@ -442,7 +499,7 @@ applyTheme();
 applyLang();
 // Людина зараз чимось зайнята — сторінку для тихого поновлення токена Диска не забираємо:
 // відкрите вікно чи картка, меню або інший список, курсор у полі вводу.
-cloud.busy = () => !!ui.overlay || $$('.pop').some(p => !p.hidden) || !!document.activeElement?.matches?.('input,textarea');
+cloud.busy = () => !!ui.overlay || !!$('.modal-wrap') || $$('.pop').some(p => !p.hidden) || !!document.activeElement?.matches?.('input,textarea');
 cloud.init();
 // відповіді друзів не мають смикати сторінку під відкритою карткою
 social.start(() => {

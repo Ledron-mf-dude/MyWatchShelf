@@ -10,10 +10,10 @@ import * as catalog from './meta.js';
 import { store } from './store.js';
 import { listdefs, prefs, defId } from './synced.js';
 import {
-  cleanListFilter, isEmptyFilter, listDiff, listMatch, manualPick, tickManual, manualNote, nameTaken, listKey, nameList, listPlan, publicOver, canWrite, PUBLIC_MAX, listHash, antiHash, listVis, pubItem,
+  cleanListFilter, isEmptyFilter, listDiff, listMatch, manualPick, tickManual, manualNote, nameTaken, listKey, nameList, listPlan, publicOver, canWrite, PUBLIC_MAX, listHash, antiHash, listVis, pubItem, lockNote,
 } from './social.js';
 import { cloud } from './cloud.js';
-import { $, layer, icon, ph, toast, ui, showOverlay, closeOverlay, remember, recall, confirmBox, promptBox } from './ui.js';
+import { $, layer, icon, ph, toast, ui, actions, showOverlay, closeOverlay, remember, recall, confirmBox, promptBox } from './ui.js';
 import { view } from './views.js';
 
 const S = store.settings;
@@ -471,12 +471,20 @@ export const ANTI_LIST = ' anti';
 export const sharePool = (all, l) => (l === ANTI_LIST ? antiPool(all) : l ? all.filter(e => (e.lists || []).includes(l)) : all.filter(e => e.rec));
 // Чи список особистий: '' — «Раджу», ANTI_LIST — «Не раджу», інакше назва добірки.
 export const listPriv = l => (l === ANTI_LIST ? !!prefs.get('lists')?.antiPriv : l ? !!listdefs.get(defId(l))?.priv : !!prefs.get('lists')?.recPriv);
+// Запис заборонено, бо сховище ще не отримало стан хмари (canWrite === false). У режимі
+// Диска на паузі чи без входу — пояснення з кнопкою, що це лагодить (та сама дія, що в
+// меню акаунта; її реєструє app.js); інакше — звичне «ще синхронізується».
+export function syncingToast() {
+  const n = lockNote(cloud.mode, cloud.drive);
+  if (!n.act) return toast(t(n.text));
+  toast(t(n.text), { label: t(n.label), action: () => actions[n.act]?.() });
+}
 const visNow = () => listVis(listdefs.list(), prefs.get('lists'));
 // Перемикач «публічний / особистий» — один клік; помилились — «Повернути».
 // З входом — лише коли сховище вже отримало стан хмари (як і решта записів у нього).
 function setListPriv(l, priv) {
   const pref = l === ANTI_LIST || !l;
-  if (!canWrite(!!cloud.user, cloud.synced(pref ? 'prefs' : 'listdefs'))) { toast(t('toast.syncing')); return false; }
+  if (!canWrite(!!cloud.user, cloud.synced(pref ? 'prefs' : 'listdefs'))) { syncingToast(); return false; }
   if (pref) prefs.save('lists', { ...(prefs.get('lists') || {}), [l ? 'antiPriv' : 'recPriv']: priv });
   else listdefs.save(defId(l), { name: l, priv });
   return true;
@@ -562,6 +570,7 @@ export async function openShare(list = '') {
           <a class="btn" href="${esc(link + '&me=1')}" target="_blank" rel="noopener">${icon('external')}${t('share.preview')}</a>
         </div>
         <p class="muted small">${t('share.privacy')}${S.name ? ' ' + t('share.signed', { name: esc(S.name) }) : ''}</p>
+        ${cloud.mode === 'drive' ? `<p class="muted small">${esc(t('privacy.where'))}</p>` : ''}
       </div>
     </div>`);
 }

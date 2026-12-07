@@ -9,7 +9,7 @@ import { t, tn } from './i18n.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cloud } from './cloud.js';
-import { setCardExtra } from './panel.js';
+import { setCardExtra, syncingToast } from './panel.js';
 import { app, icon, ph, remember, closeOverlay, toast, promptBox, confirmBox } from './ui.js';
 
 const blank = () => ({ name: '', items: {} });
@@ -833,7 +833,7 @@ Object.assign(friendActions, {
   // всім — лише після підтвердження, яке каже, що саме стане видно; закрити — одразу.
   'fr-open': async () => {
     if (!cloud.user) return;
-    if (!ready('prefs')) { toast(t('toast.syncing')); return; }
+    if (!ready('prefs')) { syncingToast(); return; }
     const open = !!prefs.get('social')?.open;
     if (!open) {
       const { people, scores } = replyStats(socialCache.get().replies);

@@ -292,6 +292,59 @@ export const seenAtOf = (seen, social) => (seen ? seen.seenAt : social?.seenAt) 
 // чи застарілого пристрою виграв би за часом і затер справжній.
 export const canWrite = (signedIn, synced) => !signedIn || !!synced;
 
+// ── особисте на Диску: що бачить людина ───────────────────────────
+// Дія, що лагодить Диск у режимі drive: пауза — тихе оновлення токена, «потрібен
+// вхід» — звичайний вхід із дозволом. Та сама кнопка — у меню й у повідомленні.
+const DRIVE_FIX = { paused: ['drive-refresh', 'drive.row.refresh'], signin: ['drive-signin', 'drive.row.signin'] };
+export const driveFix = (mode, drive) =>
+  (mode === 'drive' && Object.hasOwn(DRIVE_FIX, drive) ? { act: DRIVE_FIX[drive][0], label: DRIVE_FIX[drive][1] } : null);
+
+// Рядок у меню під блоком акаунта (не більше одного) або null. enabled — нову схему
+// ввімкнено тому, хто ввійшов. text — ключ тексту ('' — лише кнопка: стан і так
+// написано в блоці акаунта), label — підпис кнопки, act — дія, until — показати дату.
+export function driveRow({ signedIn, mode, drive, moved, enabled }) {
+  if (!signedIn) return null;
+  if (mode === 'legacy') return enabled ? { text: 'drive.row.move', label: 'drive.notice.move', act: 'drive-move', until: true } : null;
+  if (mode === 'local') {
+    return moved ? { text: 'drive.row.moved', label: 'drive.row.connect', act: 'drive-connect', until: false }
+      : { text: 'drive.row.none', label: 'drive.row.allow', act: 'drive-connect', until: false };
+  }
+  const fix = driveFix(mode, drive);
+  return fix ? { text: '', ...fix, until: false } : null;
+}
+
+// Ключ стану в шапці й меню (без «state.»): у drive — стан Диска, бо шапка
+// показує однакову «паузу» і для паузи, і для «потрібен вхід».
+export function stateKey({ available, state, mode, drive }) {
+  if (!available) return 'local';
+  if (mode === 'drive') {
+    if (drive === 'paused' || drive === 'signin') return drive;
+    if (state === 'synced') return 'drive';
+  }
+  return state;
+}
+
+// Повідомлення, коли запис заборонено (canWrite === false): у drive на паузі чи без
+// входу — пояснення з кнопкою, яка це лагодить; інакше — як завжди, «ще синхронізується».
+export const lockNote = (mode, drive) => {
+  const fix = driveFix(mode, drive);
+  return fix ? { text: 'drive.locked', ...fix } : { text: 'toast.syncing', act: '', label: '' };
+};
+
+// Чи показати нинішньому користувачу (legacy) вікно «перенеси на Диск» саме зараз:
+// раз на uid, лише коли список уже синхронізовано (state 'synced'), не після
+// невдалого перенесення, не на сторінці чужого списку й не поверх іншого вікна чи картки.
+export const moveAsk = ({ mode, enabled, moveFailed, asked, uid, state, route, busy }) =>
+  mode === 'legacy' && !!enabled && !moveFailed && !!uid && asked !== uid && state === 'synced' && route !== 'recs' && !busy;
+
+// Дата вимкнення старого режиму мовою інтерфейсу ('' — дати немає чи вона не
+// розбирається). Дата з config.js — день за UTC, тож і показуємо її за UTC.
+export function untilDate(until, lang) {
+  const ms = until ? Date.parse(until) : NaN;
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms).toLocaleDateString(lang === 'uk' ? 'uk-UA' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
 // Чи публікувати список відкритим для оцінок одне одного: лише коли налаштування
 // вже приїхали з хмари й перемикач справді ввімкнено.
 export const publishOpen = (prefsSynced, socialRec) => !!prefsSynced && socialRec?.open === true;

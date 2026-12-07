@@ -188,6 +188,24 @@ export const confirmBox = ({ title, text = '', ok = 'OK', danger = false, check 
   <div class="modal-act"><button class="btn" data-cancel>${t('cancel')}</button>
   <button class="btn ${danger ? 'danger-fill' : 'primary'}" data-ok>${esc(ok)}</button></div>`,
   (box, yes) => (yes && check ? { checked: box.querySelector('[data-check]').checked } : yes));
+// Вікно-пояснення перед дозволом Google на Диск. kind: 'signin' (вхід нової людини),
+// 'connect' (режим «лише пристрій»), 'move' (нинішній користувач переносить дані з
+// сервера Ovion). until — дата вимкнення старого режиму, уже мовою інтерфейсу (лише
+// для 'move'; '' — рядка немає). true — натиснули головну кнопку; «Не зараз»,
+// Esc і тло — false.
+export const noticeBox = ({ kind, until = '' }) => {
+  const move = kind === 'move';
+  const pt = (yes, key) => `<li class="${yes ? 'yes' : 'no'}">${icon(yes ? 'check' : 'close')}<span>${esc(t(key))}</span></li>`;
+  const last = move ? (until ? t('drive.notice.until', { date: until }) : '') : t('drive.notice.without');
+  return modal(`
+  <h2>${esc(t('drive.notice.title'))}</h2>
+  <p>${esc(t(move ? 'drive.notice.lead.move' : 'drive.notice.lead'))}</p>
+  <ul class="notice-pts">${pt(true, 'drive.notice.sees')}${pt(false, 'drive.notice.files')}${pt(false, 'drive.notice.author')}</ul>
+  <p>${esc(t('drive.notice.google', { name: t('drive.notice.google.name') }))}</p>
+  ${last ? `<p>${esc(last)}</p>` : ''}
+  <div class="modal-act notice-act"><button class="btn" data-cancel>${esc(t('drive.notice.later'))}</button>
+  <button class="btn primary" data-ok>${esc(t(move ? 'drive.notice.move' : 'drive.notice.go'))}</button></div>`, (box, yes) => yes);
+};
 export const promptBox = ({ title, text = '', value = '', placeholder = '', ok = t('save') }) => modal(`
   <h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}
   <input class="inp" maxlength="80" value="${esc(value)}" placeholder="${esc(placeholder)}">

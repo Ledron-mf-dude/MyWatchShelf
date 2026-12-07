@@ -981,3 +981,57 @@ test('friendFacts і friendCounts: що друзі думають про тай�
   const n = friendCounts({ friends, replies, recs });
   assert.deepEqual([n.get('tt0000001'), n.get('tt0000002'), n.get('tt0000003'), n.get('tt0000009')], [3, 1, 1, undefined]);   // Віка не друг — не рахується
 });
+
+test('Диск: рядок меню, стан, повідомлення про блокування, вікно перенесення', () => {
+  const { driveRow, driveFix, stateKey, lockNote, moveAsk, untilDate } = social;
+  // без входу й у старому режимі без нової схеми — нічого нового
+  assert.equal(driveRow({ signedIn: false, mode: 'local', drive: 'off', moved: false, enabled: true }), null);
+  assert.equal(driveRow({ signedIn: true, mode: 'legacy', drive: 'off', moved: false, enabled: false }), null);
+  assert.equal(driveRow({ signedIn: true, mode: '', drive: 'off', moved: false, enabled: false }), null);
+  assert.deepEqual(driveRow({ signedIn: true, mode: 'legacy', drive: 'off', moved: false, enabled: true }),
+    { text: 'drive.row.move', label: 'drive.notice.move', act: 'drive-move', until: true });
+  assert.deepEqual(driveRow({ signedIn: true, mode: 'local', drive: 'off', moved: false, enabled: true }),
+    { text: 'drive.row.none', label: 'drive.row.allow', act: 'drive-connect', until: false });
+  assert.deepEqual(driveRow({ signedIn: true, mode: 'local', drive: 'off', moved: true, enabled: true }),
+    { text: 'drive.row.moved', label: 'drive.row.connect', act: 'drive-connect', until: false });
+  assert.deepEqual(driveRow({ signedIn: true, mode: 'drive', drive: 'paused', moved: false, enabled: true }),
+    { text: '', act: 'drive-refresh', label: 'drive.row.refresh', until: false });
+  assert.deepEqual(driveRow({ signedIn: true, mode: 'drive', drive: 'signin', moved: false, enabled: true }),
+    { text: '', act: 'drive-signin', label: 'drive.row.signin', until: false });
+  for (const d of ['ok', 'syncing', 'offline', 'error', 'off']) assert.equal(driveRow({ signedIn: true, mode: 'drive', drive: d, moved: false, enabled: true }), null);
+  assert.equal(driveFix('legacy', 'paused'), null);
+  assert.equal(driveFix('drive', 'constructor'), null);
+  // стан: у drive — за Диском, решта як і було
+  assert.equal(stateKey({ available: false, state: 'off', mode: '', drive: 'off' }), 'local');
+  assert.equal(stateKey({ available: true, state: 'synced', mode: 'legacy', drive: 'off' }), 'synced');
+  assert.equal(stateKey({ available: true, state: 'local', mode: 'local', drive: 'off' }), 'local');
+  assert.equal(stateKey({ available: true, state: 'synced', mode: 'drive', drive: 'ok' }), 'drive');
+  assert.equal(stateKey({ available: true, state: 'paused', mode: 'drive', drive: 'paused' }), 'paused');
+  assert.equal(stateKey({ available: true, state: 'paused', mode: 'drive', drive: 'signin' }), 'signin');
+  assert.equal(stateKey({ available: true, state: 'offline', mode: 'drive', drive: 'offline' }), 'offline');
+  assert.equal(stateKey({ available: true, state: 'connecting', mode: 'drive', drive: 'syncing' }), 'connecting');
+  // повідомлення: лише drive на паузі чи без входу міняє текст і має кнопку
+  assert.deepEqual(lockNote('legacy', 'off'), { text: 'toast.syncing', act: '', label: '' });
+  assert.deepEqual(lockNote('', 'off'), { text: 'toast.syncing', act: '', label: '' });
+  assert.deepEqual(lockNote('drive', 'syncing'), { text: 'toast.syncing', act: '', label: '' });
+  assert.deepEqual(lockNote('drive', 'paused'), { text: 'drive.locked', act: 'drive-refresh', label: 'drive.row.refresh' });
+  assert.deepEqual(lockNote('drive', 'signin'), { text: 'drive.locked', act: 'drive-signin', label: 'drive.row.signin' });
+  // вікно перенесення
+  const base = { mode: 'legacy', enabled: true, moveFailed: false, asked: '', uid: 'u1', state: 'synced', route: 'home', busy: false };
+  assert.equal(moveAsk(base), true);
+  assert.equal(moveAsk({ ...base, asked: 'u1' }), false);
+  assert.equal(moveAsk({ ...base, asked: 'u2' }), true);   // інша людина на пристрої
+  assert.equal(moveAsk({ ...base, enabled: false }), false);
+  assert.equal(moveAsk({ ...base, mode: 'local' }), false);
+  assert.equal(moveAsk({ ...base, moveFailed: true }), false);
+  assert.equal(moveAsk({ ...base, state: 'connecting' }), false);
+  assert.equal(moveAsk({ ...base, state: 'offline' }), false);
+  assert.equal(moveAsk({ ...base, route: 'recs' }), false);
+  assert.equal(moveAsk({ ...base, busy: true }), false);
+  assert.equal(moveAsk({ ...base, uid: '' }), false);
+  // дата
+  assert.equal(untilDate('', 'uk'), '');
+  assert.equal(untilDate('колись', 'en'), '');
+  assert.match(untilDate('2027-03-01', 'en'), /1 March 2027/);
+  assert.match(untilDate('2027-03-01', 'uk'), /^1 березня 2027/);
+});

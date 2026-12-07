@@ -472,10 +472,11 @@ export const sharePool = (all, l) => (l === ANTI_LIST ? antiPool(all) : l ? all.
 // Чи список особистий: '' — «Раджу», ANTI_LIST — «Не раджу», інакше назва добірки.
 export const listPriv = l => (l === ANTI_LIST ? !!prefs.get('lists')?.antiPriv : l ? !!listdefs.get(defId(l))?.priv : !!prefs.get('lists')?.recPriv);
 // Запис заборонено, бо сховище ще не отримало стан хмари (canWrite === false). У режимі
-// Диска на паузі чи без входу — пояснення з кнопкою, що це лагодить (та сама дія, що в
-// меню акаунта; її реєструє app.js); інакше — звичне «ще синхронізується».
+// Диска на паузі чи без входу, а також коли дані вже на Диску, а тут його ще не
+// підключено, — пояснення з кнопкою, що це лагодить (та сама дія, що в меню акаунта;
+// її реєструє app.js); інакше — звичне «ще синхронізується».
 export function syncingToast() {
-  const n = lockNote(cloud.mode, cloud.drive);
+  const n = lockNote({ mode: cloud.mode, drive: cloud.drive, moved: cloud.moved });
   if (!n.act) return toast(t(n.text));
   toast(t(n.text), { label: t(n.label), action: () => actions[n.act]?.() });
 }

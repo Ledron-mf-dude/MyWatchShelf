@@ -1011,11 +1011,33 @@ test('Диск: рядок меню, стан, повідомлення про �
   assert.equal(stateKey({ available: true, state: 'offline', mode: 'drive', drive: 'offline' }), 'offline');
   assert.equal(stateKey({ available: true, state: 'connecting', mode: 'drive', drive: 'syncing' }), 'connecting');
   // повідомлення: лише drive на паузі чи без входу міняє текст і має кнопку
-  assert.deepEqual(lockNote('legacy', 'off'), { text: 'toast.syncing', act: '', label: '' });
-  assert.deepEqual(lockNote('', 'off'), { text: 'toast.syncing', act: '', label: '' });
-  assert.deepEqual(lockNote('drive', 'syncing'), { text: 'toast.syncing', act: '', label: '' });
-  assert.deepEqual(lockNote('drive', 'paused'), { text: 'drive.locked', act: 'drive-refresh', label: 'drive.row.refresh' });
-  assert.deepEqual(lockNote('drive', 'signin'), { text: 'drive.locked', act: 'drive-signin', label: 'drive.row.signin' });
+  const note = (mode, drive, moved = false) => lockNote({ mode, drive, moved });
+  assert.deepEqual(note('legacy', 'off'), { text: 'toast.syncing', act: '', label: '' });
+  assert.deepEqual(note('', 'off'), { text: 'toast.syncing', act: '', label: '' });
+  assert.deepEqual(note('drive', 'syncing'), { text: 'toast.syncing', act: '', label: '' });
+  assert.deepEqual(note('drive', 'paused'), { text: 'drive.locked', act: 'drive-refresh', label: 'drive.row.refresh' });
+  assert.deepEqual(note('drive', 'signin'), { text: 'drive.locked', act: 'drive-signin', label: 'drive.row.signin' });
+  // local, а дані вже на Диску (переніс інший пристрій) — «підключи Диск»
+  assert.deepEqual(note('local', 'off', true), { text: 'drive.locked.connect', act: 'drive-connect', label: 'drive.row.connect' });
+  // local без moved і moved в інших режимах — як раніше
+  assert.deepEqual(note('local', 'off'), { text: 'toast.syncing', act: '', label: '' });
+  assert.deepEqual(note('legacy', 'off', true), { text: 'toast.syncing', act: '', label: '' });
+  assert.deepEqual(note('drive', 'paused', true), { text: 'drive.locked', act: 'drive-refresh', label: 'drive.row.refresh' });
+  // джерело особистого: local із moved — Диск, стану ще немає
+  const { sourceSynced } = social;
+  const src = { signedIn: true, driveHas: false, legacyHas: false };
+  assert.equal(sourceSynced({ ...src, mode: 'local', moved: true }), false);
+  assert.equal(sourceSynced({ ...src, mode: 'local', moved: true, driveHas: true, legacyHas: true }), false);
+  // local без moved — пристрій сам джерело
+  assert.equal(sourceSynced({ ...src, mode: 'local', moved: false }), true);
+  // drive — стан Диска; legacy і ще не вибраний режим — знімок Firestore
+  assert.equal(sourceSynced({ ...src, mode: 'drive', moved: false }), false);
+  assert.equal(sourceSynced({ ...src, mode: 'drive', moved: false, driveHas: true }), true);
+  assert.equal(sourceSynced({ ...src, mode: 'legacy', moved: false, driveHas: true }), false);
+  assert.equal(sourceSynced({ ...src, mode: 'legacy', moved: false, legacyHas: true }), true);
+  assert.equal(sourceSynced({ ...src, mode: '', moved: false, legacyHas: true }), true);
+  // без входу — ніколи
+  assert.equal(sourceSynced({ ...src, signedIn: false, mode: 'local', moved: false }), false);
   // вікно перенесення
   const base = { mode: 'legacy', enabled: true, moveFailed: false, asked: '', uid: 'u1', state: 'synced', route: 'home', busy: false };
   assert.equal(moveAsk(base), true);

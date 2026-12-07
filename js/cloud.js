@@ -8,7 +8,7 @@ import { FIREBASE, GOOGLE_CLIENT_ID, SITE_URL, PERSONAL } from './config.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cleanRecs, listNames } from './logic.js';
-import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
+import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady, sourceSynced } from './social.js';
 import { parseReturn, hasDriveScope, jwtSub, jwtClaim, sameAccount, enabledFor, SCOPE,
   pickMode, legacyOpen, tokenFresh, storedMode, withoutMarker, hasMarker, headerState, MARKER,
   fallbackMode, canSaveMode, maySilent, silentMode, signinAfterTry } from './drivesync.js';
@@ -68,7 +68,9 @@ export const cloud = {
   onChange(fn) { subs.add(fn); },
   // Чи джерело особистого вже віддало свій стан сховища ('friends' | 'listdefs' | 'prefs');
   // без входу — false; у legacy — перший знімок Firestore, у drive — Диска, у local — одразу так.
-  synced: name => !!cloud.user && (cloud.mode === 'drive' ? drive.synced(name) : cloud.mode === 'local' || syncedNow.has(name)),
+  // У local із moved (дані вже на Диску, а тут дозволу ще немає) — false: джерело — Диск.
+  synced: name => sourceSynced({ signedIn: !!cloud.user, mode: cloud.mode, moved: cloud.moved,
+    driveHas: drive.synced(name), legacyHas: syncedNow.has(name) }),
   connectDrive: () => signIn({ drive: true }),
   // Чи людина зараз чимось зайнята (відкрите вікно, меню, поле вводу) — тоді
   // автоматичний тихий перехід не йде. Функцію дає app.js: про інтерфейс cloud.js не знає.
@@ -400,7 +402,10 @@ function startLocal(u, moved, save = true) {
   cloud.mode = 'local'; cloud.moved = moved;
   if (save) saveMode(u.uid, 'local');
   set('local');
-  schedulePublish();   // стан особистого відомий одразу — він увесь на пристрої
+  // Стан особистого відомий одразу — він увесь на пристрої. Крім moved: тоді джерело —
+  // Диск, cloud.synced(...) — false, і publishNow сам відмовиться (publishReady); так само
+  // відмовиться й таймер, узведений ще в legacy, якщо він спрацює вже після переходу сюди.
+  schedulePublish();
 }
 
 function startDrive(c, u, my) {
@@ -690,6 +695,9 @@ async function signOut() {
     // лишається: без мітки входу все одно нічого не запуститься.
     drive.forget();
     try { localStorage.removeItem(GSUB); localStorage.removeItem(PENDING); localStorage.removeItem(STATE); } catch { /* нічого */ }
+    // І позначки тихих спроб: після виходу вони нічого не значать.
+    try { localStorage.removeItem(LAST_TRY); } catch { /* нічого */ }
+    sessionDel(TRIED);
     document.cookie = 'mws_state=; Max-Age=0; Path=/; Secure; SameSite=Lax';
   }
 }

@@ -50,6 +50,7 @@ const D = {
   'drive.row.allow': ['Allow', 'Дозволити'], 'drive.row.connect': ['Connect Drive', 'Підключити Диск'],
   'drive.row.refresh': ['Refresh', 'Оновити'], 'drive.row.signin': ['Sign in again', 'Увійти ще раз'],
   'drive.locked': ['Drive hasn’t sent your data yet — refresh to change this', 'Диск ще не віддав дані — онови, щоб змінювати це'],
+  'drive.locked.connect': ['Your data is already on your Drive — connect it to change this', 'Дані вже на твоєму Диску — підключи його, щоб змінювати це'],
   // меню
   'menu.google': ['Google account', 'Акаунт Google'],
   'menu.signin.text': ['Sign in to keep your list in sync between phone and computer.', 'Увійди, щоб список синхронізувався між телефоном і компʼютером.'],

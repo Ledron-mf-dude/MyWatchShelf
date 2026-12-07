@@ -292,6 +292,18 @@ export const seenAtOf = (seen, social) => (seen ? seen.seenAt : social?.seenAt) 
 // чи застарілого пристрою виграв би за часом і затер справжній.
 export const canWrite = (signedIn, synced) => !signedIn || !!synced;
 
+// Чи джерело особистого вже віддало стан сховища в цьому сеансі (cloud.synced).
+// drive — Диск, legacy (і поки режим не вибрано) — перший серверний знімок Firestore.
+// local — пристрій сам є джерелом, крім випадку moved: дані вже на Диску людини (переніс
+// інший пристрій), а цей Диска не бачить — тоді його сховища застарілі чи порожні, і
+// записи з них за часом затерли б справжні. Як і drive без стану, — «ще ні».
+export function sourceSynced({ signedIn, mode, moved, driveHas, legacyHas }) {
+  if (!signedIn) return false;
+  if (mode === 'drive') return !!driveHas;
+  if (mode === 'local') return !moved;
+  return !!legacyHas;
+}
+
 // ── особисте на Диску: що бачить людина ───────────────────────────
 // Дія, що лагодить Диск у режимі drive: пауза — тихе оновлення токена, «потрібен
 // вхід» — звичайний вхід із дозволом. Та сама кнопка — у меню й у повідомленні.
@@ -325,8 +337,10 @@ export function stateKey({ available, state, mode, drive }) {
 }
 
 // Повідомлення, коли запис заборонено (canWrite === false): у drive на паузі чи без
-// входу — пояснення з кнопкою, яка це лагодить; інакше — як завжди, «ще синхронізується».
-export const lockNote = (mode, drive) => {
+// входу — пояснення з кнопкою, яка це лагодить; у local, коли дані вже на Диску (moved), —
+// «підключи Диск»; інакше — як завжди, «ще синхронізується».
+export const lockNote = ({ mode, drive, moved }) => {
+  if (mode === 'local' && moved) return { text: 'drive.locked.connect', act: 'drive-connect', label: 'drive.row.connect' };
   const fix = driveFix(mode, drive);
   return fix ? { text: 'drive.locked', ...fix } : { text: 'toast.syncing', act: '', label: '' };
 };

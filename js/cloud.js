@@ -4,15 +4,20 @@
 //
 //   users/{uid}/entries/{imdbId}  — приватний список людини
 //   public/{uid}                  — її рекомендації, читати може будь-хто
-import { FIREBASE, GOOGLE_CLIENT_ID, SITE_URL } from './config.js';
+import { FIREBASE, GOOGLE_CLIENT_ID, SITE_URL, PERSONAL } from './config.js';
 import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cleanRecs, listNames } from './logic.js';
 import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
+import { parseReturn, hasDriveScope, jwtSub, sameAccount, enabledFor, SCOPE } from './drivesync.js';
+import { drive } from './drive.js';
 import { t, getLang } from './i18n.js';
 
 const V = '10.14.1', CDN = `https://www.gstatic.com/firebasejs/${V}/`;
 const RETURN = 'mws.returnTo', FLAG = 'mws.signedIn', OWNER = 'mws.owner', PUBLISHED = 'mws.published', STATE = 'mws.oauthState';
+// Що саме просили в Google (вхід чи тихе поновлення токена Диска) і з яким nonce;
+// sub — акаунт Google останнього входу; ASK — «наступний вхід просить і Диск» (?drive=1).
+const PENDING = 'mws.oauthPending', GSUB = 'mws.google.sub', ASK = 'mws.askDrive';
 
 // Тестовий режим: лише на localhost і лише коли його ввімкнули адресою ?emu=<імʼя>.
 // Тоді вхід і база — локальний емулятор Firebase (firebase.json у корені), а «Увійти» входить
@@ -72,11 +77,10 @@ function sdk() {
 // вікон: їх блокують телефони й застосунки з головного екрана, а
 // вбудований у Firebase «redirect» не працює, коли сайт і вікно входу
 // живуть на різних доменах. Google повертає підписаний id_token у хвості
-// адреси; його й віддаємо Firebase.
+// адреси; його й віддаємо Firebase. Якщо просили й Диск — там же токен Диска.
 function takeReturn() {
-  const h = location.hash.slice(1);
-  if (!/(^|&)(id_token|error)=/.test(h) || !/(^|&)state=/.test(h)) return null;
-  const p = new URLSearchParams(h);
+  const r = parseReturn(location.hash);
+  if (!r) return null;
   // Токену в адресі не місце; натомість повертаємо адресу списку, з якого
   // людина натиснула «Увійти» (вона лежала у сховищі, тож перевіряємо ще раз).
   let back = '';
@@ -90,12 +94,61 @@ function takeReturn() {
   expected.add(document.cookie.match(/(?:^|; )mws_state=([0-9a-f]{32})/)?.[1]);
   document.cookie = 'mws_state=; Max-Age=0; Path=/; Secure; SameSite=Lax';
   expected.delete(null); expected.delete(undefined); expected.delete('');
-  if (!expected.has(p.get('state'))) return { error: 'state' };
-  return p.get('id_token') ? { token: p.get('id_token') } : { error: p.get('error') || 'unknown' };
+  // Запис про те, що просили. Його може не бути (вхід почала стара версія сайта
+  // або вкладка без нашого сховища) — тоді це звичайний вхід, а токен Диска не беремо.
+  let pending = null;
+  try { pending = JSON.parse(localStorage.getItem(PENDING)); localStorage.removeItem(PENDING); } catch { /* нічого */ }
+  if (!pending || (pending.kind !== 'login' && pending.kind !== 'silent') || typeof pending.nonce !== 'string') pending = null;
+  // Чужий state чи nonce: для входу — помилка, як і раніше; тихе повернення
+  // лишається тихим (людина нічого не робила) і закінчиться «потрібен вхід».
+  const bad = pending?.kind === 'silent' ? { kind: 'silent', error: 'state' } : { error: 'state' };
+  if (!expected.has(r.state)) return bad;
+  // nonce усередині підписаного id_token має бути тим, що ми самі послали.
+  if (pending && r.idToken && jwtNonce(r.idToken) !== pending.nonce) return bad;
+  const kind = pending?.kind || 'login';
+  if (!r.idToken) return { kind, error: r.error || 'unknown' };
+  // Токен Диска — лише коли людина справді дала доступ до теки (галочку могли зняти),
+  // а з тихого повернення — лише для того самого акаунта Google, що ввійшов.
+  const sub = jwtSub(r.idToken);
+  let access = null;
+  if (pending && r.accessToken && hasDriveScope(r.scopes) && (kind === 'login' || sameAccount(savedSub(), r.idToken)))
+    access = { token: r.accessToken, exp: Date.now() + r.expiresIn * 1000, sub };
+  return kind === 'silent' ? { kind, access } : { kind, token: r.idToken, sub, access };
 }
 
+// nonce із середньої частини id_token; '' — не розібрали.
+function jwtNonce(idToken) {
+  try {
+    const part = String(idToken).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const nonce = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, '=')))?.nonce;
+    return typeof nonce === 'string' ? nonce : '';
+  } catch { return ''; }
+}
+const savedSub = () => { try { return localStorage.getItem(GSUB) || ''; } catch { return ''; } };
+// Вхід удався: запамʼятати акаунт Google і, якщо дали, токен Диска.
+function keepGoogle(sub, access) {
+  try { if (sub) localStorage.setItem(GSUB, sub); } catch { /* нічого */ }
+  if (access) { drive.setToken(access); cloud.driveGranted = true; }
+}
+// Позначки тестового режиму: ?nodrive=1 — галочку Диска не поставили, ?silentfail=1 —
+// Google вимагає участі людини в тихому переході; =0 знімає.
+const emuFlag = name => { try { return localStorage.getItem('mws.emu.' + name) === '1'; } catch { return false; } };
+
 function init() {
+  // Звірка з Диском працює з тими самими сховищами, що й синхронізація з Firestore.
+  const stores = { entries: store, friends, listdefs, prefs };
+  drive.configure(EMU ? { base: location.origin + '/__drive', stores } : { stores });
   if (!FIREBASE) return;
+  try {
+    const q = new URLSearchParams(location.search);
+    // Етап 0: до входу uid невідомий, тож власник просить Диск посиланням ?drive=1.
+    if (q.get('drive') === '1') sessionStorage.setItem(ASK, '1');
+    else if (q.get('drive') === '0') sessionStorage.removeItem(ASK);
+    if (EMU) for (const f of ['nodrive', 'silentfail']) {
+      if (q.get(f) === '1') localStorage.setItem('mws.emu.' + f, '1');
+      else if (q.get(f) === '0') localStorage.removeItem('mws.emu.' + f);
+    }
+  } catch { /* нічого */ }
   const back = takeReturn();
   let was = false;
   try { was = !!localStorage.getItem(FLAG); } catch { /* нічого */ }
@@ -103,8 +156,22 @@ function init() {
     cloud.justSignedIn = true;
     set('connecting');
     signingIn = true;
+    // Акаунт і токен Диска — ще до входу у Firebase: onUser може спрацювати
+    // раніше за продовження цього ланцюжка, а йому вже треба бачити токен.
+    keepGoogle(back.sub, back.access);
     sdk().then(c => c.au.signInWithCredential(c.auth, c.au.GoogleAuthProvider.credential(back.token)))
-      .catch(e => { console.warn('вхід', e); cloud.lastError = e?.code || 'sign-in'; signingIn = false; set('error'); });
+      .catch(e => {
+        console.warn('вхід', e); cloud.lastError = e?.code || 'sign-in'; signingIn = false;
+        // без входу токен Диска марний
+        if (back.access) { drive.setToken(null); cloud.driveGranted = false; }
+        set('error');
+      });
+  } else if (back?.kind === 'silent') {
+    // Тихе поновлення: у Firebase нічого не віддаємо й «увійшли» не вітаємо;
+    // відмова Google, чужий акаунт чи знята галочка — це «Диск: потрібен вхід»,
+    // а не помилка входу.
+    if (back.access) { drive.setToken(back.access); cloud.driveGranted = true; }
+    else drive.setSignin();
   } else if (back?.error && back.error !== 'access_denied') {
     cloud.lastError = back.error;
   }
@@ -231,34 +298,67 @@ function onUser(c, u) {
   }
 }
 
-function signIn() {
+// drive: true — разом із входом просити доступ до теки застосунку на Диску;
+// silent: true — тихо (без екрана Google) поновити токен Диска тому, хто ввійшов.
+// Без явного drive Диск просимо лише тим, кому його ввімкнено, або за ?drive=1.
+function signIn({ drive: wantDrive, silent = false } = {}) {
+  let ask = false;
+  try { ask = sessionStorage.getItem(ASK) === '1'; } catch { /* нічого */ }
+  const withDrive = silent || (wantDrive ?? (ask || enabledFor(PERSONAL, cloud.user?.uid)));
+  const hint = savedSub();
+  // Тихо можна лише за відомим акаунтом: після «Вийти» підказки немає, і до Google не йдемо.
+  if (silent && !hint) { drive.setSignin(); return; }
+  if (withDrive && !silent) { try { sessionStorage.removeItem(ASK); } catch { /* нічого */ } }
   if (EMU) {
+    const sub = 'emu-' + EMU, emuToken = () => ({ token: 'emu-' + EMU, exp: Date.now() + 3600000, sub });
+    if (silent) {
+      // Тихий перехід тут — перезавантаження сторінки з новим токеном на годину.
+      if (emuFlag('silentfail') || hint !== sub) { drive.setSignin(); return; }
+      if (!emuFlag('nodrive')) drive.setToken(emuToken());
+      location.reload();
+      return;
+    }
     // емулятор приймає непідписаний «токен Google» — звичайний JSON з ідентифікатором
-    const token = JSON.stringify({ sub: 'emu-' + EMU, email: EMU + '@example.test', email_verified: true, name: EMU });
+    const token = JSON.stringify({ sub, email: EMU + '@example.test', email_verified: true, name: EMU });
     cloud.justSignedIn = true; signingIn = true; set('connecting');
+    const access = withDrive && !emuFlag('nodrive') ? emuToken() : null;
+    keepGoogle(sub, access);
     sdk().then(c => c.au.signInWithCredential(c.auth, c.au.GoogleAuthProvider.credential(token)))
-      .catch(e => { console.warn('вхід', e); cloud.lastError = e?.code || 'sign-in'; signingIn = false; set('error'); });
+      .catch(e => {
+        console.warn('вхід', e); cloud.lastError = e?.code || 'sign-in'; signingIn = false;
+        if (access) { drive.setToken(null); cloud.driveGranted = false; }
+        set('error');
+      });
     return;
   }
   const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  const state = rnd();
-  try { localStorage.setItem(STATE, state); } catch { throw new Error(t('err.private')); }
+  const state = rnd(), nonce = rnd();
+  try {
+    localStorage.setItem(STATE, state);
+    localStorage.setItem(PENDING, JSON.stringify({ kind: silent ? 'silent' : 'login', nonce }));
+  } catch { throw new Error(t('err.private')); }
   try { localStorage.setItem(RETURN, returnHash(location.hash)); } catch { /* нічого */ }
   document.cookie = `mws_state=${state}; Max-Age=900; Path=/; Secure; SameSite=Lax`;
   const q = new URLSearchParams({
     client_id: GOOGLE_CLIENT_ID,
     redirect_uri: location.origin === new URL(SITE_URL).origin ? SITE_URL : location.origin + location.pathname,
-    response_type: 'id_token',
-    scope: 'openid email profile',
-    nonce: rnd(),
+    response_type: withDrive ? 'id_token token' : 'id_token',
+    scope: withDrive ? 'openid email profile ' + SCOPE : 'openid email profile',
+    nonce,
     state,
-    prompt: 'select_account',
+    prompt: silent ? 'none' : 'select_account',
   });
+  if (withDrive) q.set('include_granted_scopes', 'true');
+  if (silent) q.set('login_hint', hint);
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
 }
 async function signOut() {
   const c = await sdk();
   await c.au.signOut(c.auth);
+  // Токен Диска, стан звірки й підказка акаунта йдуть разом із входом. Режим
+  // (mws.personal) лишається: без мітки входу все одно нічого не запуститься.
+  drive.forget();
+  try { localStorage.removeItem(GSUB); localStorage.removeItem(PENDING); } catch { /* нічого */ }
 }
 
 // Ім'я людини: на пристрої (працює й без мережі) і в акаунті (prefs.profile), щойно

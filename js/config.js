@@ -39,4 +39,4 @@ export const GOOGLE_CLIENT_ID = '520582060325-j9lute0q05tdusso96qqnbso6ak2l39j.a
 //   (false), коли старі колекції перестали поповнюватись.
 // - rollback: true — аварійне повернення: усі в старому режимі, позначка
 //   переходу ігнорується. Типово false; вмикають лише при серйозній біді.
-export const PERSONAL = { driveFor: [], legacyUntil: '', tail: true, rollback: false };
+export const PERSONAL = { driveFor: ['T2UQdKEXRbbGpdV804Q2sWETpo02'], legacyUntil: '', tail: true, rollback: false };

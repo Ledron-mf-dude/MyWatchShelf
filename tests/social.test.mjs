@@ -72,6 +72,18 @@ test('staleDevice: лише local + moved з входом; legacy, drive, local 
   assert.equal(staleDevice({ signedIn: false, mode: 'local', moved: true }), false);
 });
 
+test('staleDevice: режим ще не вибрано — заборонено лише тому, кому ввімкнено схему', () => {
+  const { staleDevice, lockNote } = social;
+  assert.equal(staleDevice({ signedIn: true, mode: '', moved: false, enabled: true }), true);
+  // схему вимкнено (driveFor порожній) — як раніше
+  assert.equal(staleDevice({ signedIn: true, mode: '', moved: false, enabled: false }), false);
+  assert.equal(staleDevice({ signedIn: false, mode: '', moved: false, enabled: true }), false);
+  for (const mode of ['legacy', 'drive']) assert.equal(staleDevice({ signedIn: true, mode, moved: false, enabled: true }), false);
+  assert.equal(staleDevice({ signedIn: true, mode: 'local', moved: false, enabled: true }), false);
+  // у цьому вікні — звичайне «ще синхронізується», не «підключи Диск»
+  assert.deepEqual(lockNote({ mode: '', drive: 'off', moved: false }), { text: 'toast.syncing', act: '', label: '' });
+});
+
 const E =(id, o = {}) => sanitize({ id, title: id, kind: 'series', updated: 1, ...o });
 test('filterSort: кілька типів одночасно', () => {
   const list = [E('tt0000001', { kind: 'anime' }), E('tt0000002', { kind: 'movie', type: 'movie' }), E('tt0000003')];

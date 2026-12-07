@@ -40,12 +40,22 @@ export function pickMode({ rollback, enabled, legacyOpen, stored, hasToken, fire
 // сервер не відповів. known — { firestoreHasData, marker } зі справжнього читання
 // або null. save — чи записати режим (лише коли збереженого не було, а стан відомий).
 // Після дати вимкнення legacy не синхронізується: тоді local, нічого не записуючи.
-export function fallbackMode({ stored, known, legacyOpen }) {
-  if (stored === 'drive' || stored === 'local') return { mode: stored, save: false };
-  if (stored === 'legacy') return { mode: legacyOpen ? 'legacy' : 'local', save: false };
-  if (!known) return { mode: legacyOpen ? 'legacy' : 'local', save: false };
-  const mode = pickMode({ rollback: false, enabled: true, legacyOpen, stored: '', hasToken: false, ...known });
-  return { mode, save: true };
+// moved — збережена разом із local позначка «дані вже на Диску» (storedMoved); у
+// відповіді moved — чи цей local застарілий: збережене moved або відома позначка переходу.
+export function fallbackMode({ stored, moved = false, known, legacyOpen }) {
+  const out = (mode, save) => ({ mode, save, moved: mode === 'local' && ((stored === 'local' && !!moved) || !!known?.marker) });
+  if (stored === 'drive' || stored === 'local') return out(stored, false);
+  if (stored === 'legacy') return out(legacyOpen ? 'legacy' : 'local', false);
+  if (!known) return out(legacyOpen ? 'legacy' : 'local', false);
+  return out(pickMode({ rollback: false, enabled: true, legacyOpen, stored: '', hasToken: false, ...known }), true);
+}
+
+// Повторний вибір (мережа зʼявилась), коли режим лишився тим самим. local тут означає, що
+// сервер щойно прочитано (без токена й без збереженого drive), тож marker — справжній стан:
+// moved змінюється лише за ним ('mark'), інакше нічого не перезапускаємо ('keep').
+export function againPlan({ mode, current, moved, marker }) {
+  if (mode !== current) return 'restart';
+  return mode === 'local' && !!marker !== !!moved ? 'mark' : 'keep';
 }
 
 // Чи можна записати режим next поверх збереженого: хто вже перейшов на Диск, лишається
@@ -54,11 +64,13 @@ export function canSaveMode(stored, next) {
   return !(stored === 'drive' && next === 'local');
 }
 
-// Збережений режим пристрою (mws.personal = { uid, mode }); запис іншої людини
+// Збережений режим пристрою (mws.personal = { uid, mode, moved }); запис іншої людини
 // чи щось незрозуміле — '' (режиму немає).
 export function storedMode(rec, uid) {
   return rec && typeof rec === 'object' && rec.uid === uid && ['legacy', 'drive', 'local'].includes(rec.mode) ? rec.mode : '';
 }
+// Чи збережений local — застарілий пристрій (дані вже на Диску). Старі записи без поля — ні.
+export const storedMoved = (rec, uid) => storedMode(rec, uid) === 'local' && rec.moved === true;
 
 // Позначка переходу users/{uid}/prefs/storage — не налаштування: у сховище prefs
 // (а з ним і в prefs.json на Диску) вона не потрапляє.

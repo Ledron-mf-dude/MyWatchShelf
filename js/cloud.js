@@ -11,7 +11,7 @@ import { cleanRecs, listNames } from './logic.js';
 import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady, sourceSynced, staleDevice } from './social.js';
 import { parseReturn, hasDriveScope, jwtSub, jwtClaim, sameAccount, enabledFor, SCOPE,
   pickMode, legacyOpen, tokenFresh, storedMode, withoutMarker, hasMarker, headerState, MARKER,
-  fallbackMode, canSaveMode, maySilent, silentMode, signinAfterTry } from './drivesync.js';
+  fallbackMode, againPlan, storedMoved, canSaveMode, maySilent, silentMode, signinAfterTry } from './drivesync.js';
 import { drive } from './drive.js';
 import { t, getLang } from './i18n.js';
 
@@ -71,8 +71,12 @@ export const cloud = {
   // У local із moved (дані вже на Диску, а тут дозволу ще немає) — false: джерело — Диск.
   synced: name => sourceSynced({ signedIn: !!cloud.user, mode: cloud.mode, moved: cloud.moved,
     driveHas: drive.synced(name), legacyHas: syncedNow.has(name) }),
-  // Застарілий пристрій (local, а дані вже на Диску): записи в друзів і добірки заборонені.
-  stale: () => staleDevice({ signedIn: !!cloud.user, mode: cloud.mode, moved: cloud.moved }),
+  // Застарілий пристрій (local, а дані вже на Диску) або, кому ввімкнено нову схему, режим
+  // ще не вибрано: записи в друзів і добірки заборонені.
+  stale: () => {
+    const P = personal(), uid = cloud.user?.uid;
+    return staleDevice({ signedIn: !!uid, mode: cloud.mode, moved: cloud.moved, enabled: !!uid && !P.rollback && enabledFor(P, uid) });
+  },
   connectDrive: () => signIn({ drive: true }),
   // Чи людина зараз чимось зайнята (відкрите вікно, меню, поле вводу) — тоді
   // автоматичний тихий перехід не йде. Функцію дає app.js: про інтерфейс cloud.js не знає.
@@ -340,11 +344,14 @@ function onUser(c, u) {
 let userGen = 0;   // росте на кожен onUser: продовження старого виклику вже нічого не чіпає
 // sub акаунта Google, яким увійшли у Firebase (для перевірки, чий токен Диска).
 const googleSub = u => u?.providerData?.find(p => p?.providerId === 'google.com')?.uid || '';
-const readMode = uid => { try { return storedMode(JSON.parse(localStorage.getItem(MODE)), uid); } catch { return ''; } };
+const readRec = () => { try { return JSON.parse(localStorage.getItem(MODE)); } catch { return null; } };
+const readMode = uid => storedMode(readRec(), uid);
+const readMoved = uid => storedMoved(readRec(), uid);
 // localStorage спільний для вкладок: local поверх уже збереженого drive не пишемо.
-const saveMode = (uid, mode) => {
+// moved зберігається разом із local: інакше запуск без мережі забув би, що дані вже на Диску.
+const saveMode = (uid, mode, moved = false) => {
   if (!canSaveMode(readMode(uid), mode)) return;
-  try { localStorage.setItem(MODE, JSON.stringify({ uid, mode })); } catch { /* нічого */ }
+  try { localStorage.setItem(MODE, JSON.stringify({ uid, mode, moved: mode === 'local' && !!moved })); } catch { /* нічого */ }
 };
 const PERSONAL_COLS = ['entries', ...SYNCED.map(([n]) => n)];
 const storeOf = name => (name === 'entries' ? store : SYNCED.find(([n]) => n === name)[1]);
@@ -388,24 +395,29 @@ async function choose(c, u, my, again = false) {
       // не записуючи); ще раз — коли мережа зʼявиться.
       if (!again) addEventListener('online', () => { if (live()) choose(c, u, my, true); }, { once: true });
       if (again) return;
-      const fb = fallbackMode({ stored, known: null, legacyOpen: legacyOpen(P, now) });
-      return fb.mode === 'local' ? startLocal(u, false, fb.save) : startLegacy(c, u, true);
+      const fb = fallbackMode({ stored, moved: readMoved(u.uid), known: null, legacyOpen: legacyOpen(P, now) });
+      return fb.mode === 'local' ? startLocal(u, fb.moved, fb.save) : startLegacy(c, u, true);
     }
   }
   const mode = pickMode({ rollback: false, enabled, legacyOpen: legacyOpen(P, now), stored, hasToken, firestoreHasData, marker });
-  // Повтор після мережі: якщо режим той самий — нічого не перезапускаємо.
-  if (again && mode === cloud.mode) return;
-  if (again) { cloud.mode = ''; stopPersonal(); syncedNow = new Set(); }
+  if (again) {
+    // Повтор після мережі: режим той самий — нічого не перезапускаємо; лише в local
+    // moved стає таким, як щойно сказав сервер (startLocal зберігає його й сповіщає).
+    const plan = againPlan({ mode, current: cloud.mode, moved: cloud.moved, marker });
+    if (plan === 'keep') return;
+    if (plan === 'mark') return startLocal(u, marker);
+    cloud.mode = ''; stopPersonal(); syncedNow = new Set();
+  }
   if (mode === 'drive') return startDrive(c, u, my);
-  if (mode === 'migrate') return migrate(c, u, my, { legacyOpen: legacyOpen(P, now), stored });
+  if (mode === 'migrate') return migrate(c, u, my, { legacyOpen: legacyOpen(P, now), stored, moved: readMoved(u.uid) });
   if (mode === 'local') return startLocal(u, marker);
   saveMode(u.uid, 'legacy');
   startLegacy(c, u, true);
 }
 
 function startLocal(u, moved, save = true) {
-  cloud.mode = 'local'; cloud.moved = moved;
-  if (save) saveMode(u.uid, 'local');
+  cloud.mode = 'local'; cloud.moved = !!moved;
+  if (save) saveMode(u.uid, 'local', moved);
   set('local');
   // Стан особистого відомий одразу — він увесь на пристрої. Крім moved: тоді джерело —
   // Диск, cloud.synced(...) — false, і publishNow сам відмовиться (publishReady); так само
@@ -477,8 +489,11 @@ async function migrate(c, u, my, ctx) {
     // Збережений режим не міняємо; без нього — що скаже pickMode за справжнім станом
     // Firestore, а коли й він невідомий (крок 1 не вдався) — legacy (або local після
     // дати вимкнення), не записуючи.
-    const fb = fallbackMode({ stored: ctx.stored, known, legacyOpen: ctx.legacyOpen });
-    if (fb.mode === 'local') return startLocal(u, !!known?.marker, fb.save);
+    // Позначка переходу вже відома (дані перенесено з іншого пристрою) — не в legacy:
+    // його перший знімок віддав би у Firestore свіжіше з пристрою, зокрема щойно злите з Диска.
+    if (known?.marker) return startLocal(u, true);
+    const fb = fallbackMode({ stored: ctx.stored, moved: ctx.moved, known, legacyOpen: ctx.legacyOpen });
+    if (fb.mode === 'local') return startLocal(u, fb.moved, fb.save);
     if (fb.mode === 'drive') return startDrive(c, u, my);   // сюди не доходить: migrate лише без збереженого drive
     if (fb.save) saveMode(u.uid, 'legacy');
     return startLegacy(c, u, true);

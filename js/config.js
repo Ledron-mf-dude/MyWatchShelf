@@ -20,3 +20,18 @@ export const FIREBASE = {
 export const INDEX_URL = 'https://raw.githubusercontent.com/Ledron-mf-dude/MyWatchShelf/data/';
 export const SITE_URL = 'https://ledron-mf-dude.github.io/MyWatchShelf/';
 export const GOOGLE_CLIENT_ID = '520582060325-j9lute0q05tdusso96qqnbso6ak2l39j.apps.googleusercontent.com';
+
+// Перемикачі переїзду особистого (записи, друзі, списки, налаштування)
+// з Firestore на Диск Google кожної людини (тека застосунку).
+// - driveFor: масив uid, кому ввімкнено нову схему, або рядок 'all'.
+//   Порожній масив — нова схема вимкнена всім, сайт поводиться як раніше.
+//   Спершу сюди дописують uid автора й кількох друзів, потім ставлять 'all'.
+// - legacyUntil: дата ISO ('2027-03-01'), після якої старий режим (особисте
+//   у Firestore) більше не вмикається для тих, хто не перейшов; '' — дати ще
+//   немає, старий режим працює. Ставлять, коли всі активні люди вже на Диску.
+// - tail: у режимі Диска під час запуску ще читати старі колекції Firestore,
+//   щоб підхопити те, що записали з пристроїв без нової версії. Вимикають
+//   (false), коли старі колекції перестали поповнюватись.
+// - rollback: true — аварійне повернення: усі в старому режимі, позначка
+//   переходу ігнорується. Типово false; вмикають лише при серйозній біді.
+export const PERSONAL = { driveFor: [], legacyUntil: '', tail: true, rollback: false };

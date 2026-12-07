@@ -1,0 +1,140 @@
+// Особисте на Диску Google: лише рішення — який режим, чи свіжий токен,
+// чи можна тихо його поновити, чи треба вивантажити файл, які дублікати
+// прибрати. Без мережі, DOM і localStorage, тому все це покрито тестами.
+
+// Доступ лише до прихованої теки застосунку на Диску, не до файлів людини.
+export const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+
+// Файли в теці застосунку: по одному на кожен вид особистого.
+export const FILES = { entries: 'entries.json', friends: 'friends.json', listdefs: 'listdefs.json', prefs: 'prefs.json' };
+
+const FILE_VERSION = 1;
+const SILENT_GAP = 300000;   // тиха спроба поновити токен — не частіше ніж раз на 5 хв
+
+// Чи ввімкнена нова схема цій людині (PERSONAL.driveFor у config.js).
+export function enabledFor(personal, uid) {
+  const list = personal?.driveFor;
+  return list === 'all' || (Array.isArray(list) && list.includes(uid));
+}
+
+// Чи ще можна лишатись у старому режимі (особисте у Firestore).
+export function legacyOpen(personal, now) {
+  const until = personal?.legacyUntil;
+  return !until || now < Date.parse(until);
+}
+
+// Режим роботи. Порядок правил важливий: аварійне повернення й вимкнений
+// перемикач перемагають усе; хто вже перейшов на Диск — лишається там,
+// навіть коли токена зараз немає (це пауза, а не інший режим).
+export function pickMode({ rollback, enabled, legacyOpen, stored, hasToken, firestoreHasData, marker }) {
+  if (rollback || !enabled) return 'legacy';
+  if (stored === 'drive') return 'drive';
+  if (hasToken) return 'migrate';
+  if (legacyOpen && firestoreHasData && !marker) return 'legacy';
+  return 'local';
+}
+
+// Хвіст адреси після повернення від Google. null — це не наша відповідь
+// (немає state або немає ні токенів, ні помилки).
+export function parseReturn(hash) {
+  const p = new URLSearchParams(String(hash || '').replace(/^#/, ''));
+  const state = p.get('state');
+  const idToken = p.get('id_token') || '';
+  const accessToken = p.get('access_token') || '';
+  const error = p.get('error') || '';
+  if (!state || !(idToken || accessToken || error)) return null;
+  const expiresIn = Number(p.get('expires_in')) || 0;
+  const scopes = (p.get('scope') || '').split(' ').filter(Boolean);
+  return { state, idToken, accessToken, expiresIn, scopes, error };
+}
+
+// Чи людина дала доступ до теки застосунку (галочку на екрані Google можна зняти).
+export function hasDriveScope(scopes) {
+  return Array.isArray(scopes) && scopes.includes(SCOPE);
+}
+
+// sub (незмінний ідентифікатор акаунта Google) із середньої частини JWT; '' — не розібрали.
+export function jwtSub(idToken) {
+  try {
+    const part = String(idToken).split('.')[1];
+    if (!part) return '';
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '=');
+    const sub = JSON.parse(atob(b64))?.sub;
+    return typeof sub === 'string' ? sub : '';
+  } catch {
+    return '';
+  }
+}
+
+// Токен видано тому самому акаунту, яким людина увійшла.
+export function sameAccount(expectedSub, idToken) {
+  return !!expectedSub && jwtSub(idToken) === expectedSub;
+}
+
+// Токен свіжий, якщо до кінця його дії лишається більше за запас (типово 10 хв).
+export function tokenFresh(tok, now, marginMs = 600000) {
+  return !!tok?.token && tok.exp - now > marginMs;
+}
+
+// Чи можна зараз тихо (без вікна) поновити токен: одна спроба на запуск,
+// не частіше ніж раз на 5 хв і не поверх відкритого вікна, панелі чи поля вводу.
+export function maySilent({ signedIn, online, mode, tok, now, lastTry, triedThisLaunch, busy }) {
+  return !!signedIn && !!online && mode === 'drive' && !tokenFresh(tok, now)
+    && !triedThisLaunch && now - (lastTry || 0) >= SILENT_GAP && !busy;
+}
+
+// Розбір файла з Диска. 'version' — файл записала новіша версія сайту,
+// його не можна чіпати; 'json' — файл зіпсований.
+export function parseFile(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { return { ok: false, reason: 'json' }; }
+  if (!data || typeof data !== 'object') return { ok: false, reason: 'json' };
+  if (typeof data.v === 'number' && data.v > FILE_VERSION) return { ok: false, reason: 'version' };
+  if (!Array.isArray(data.recs)) return { ok: false, reason: 'json' };
+  return { ok: true, recs: data.recs };
+}
+
+export function fileBody(recs) {
+  return JSON.stringify({ v: FILE_VERSION, recs });
+}
+
+// Запис r є на Диску (у remote) не старішим за місцевий: updated і metaAt
+// не менші. Відсутні мітки вважаються нулем.
+function onRemote(r, remote) {
+  const d = remote.get(r.id);
+  return !!d && (d.updated || 0) >= (r.updated || 0) && (d.metaAt || 0) >= (r.metaAt || 0);
+}
+
+function byId(recs) {
+  return new Map((recs || []).map(r => [r.id, r]));
+}
+
+// Кожен місцевий запис уже є на Диску (перевірка, що перенесення вдалося).
+export function covered(localRecs, remoteRecs) {
+  const remote = byId(remoteRecs);
+  return (localRecs || []).every(r => onRemote(r, remote));
+}
+
+// Чи є на пристрої щось, чого бракує на Диску (новий запис, новіша зміна
+// або мітка видалення). Порожній пристрій нічого не пише.
+export function needsUpload(localRecs, remoteRecs) {
+  return (localRecs || []).length > 0 && !covered(localRecs, remoteRecs);
+}
+
+// Кілька файлів з однією назвою (два пристрої створили одночасно):
+// лишаємо найстаріший, за рівного часу — з меншим id.
+export function pickDuplicates(files) {
+  const sorted = [...files].sort((a, b) =>
+    a.createdTime < b.createdTime ? -1 : a.createdTime > b.createdTime ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return { keep: sorted[0], drop: sorted.slice(1) };
+}
+
+// Вміст теки, згрупований за назвою; чужі назви (не з FILES) відкидаються.
+export function byName(files) {
+  const known = new Set(Object.values(FILES));
+  const out = {};
+  for (const f of files || []) {
+    if (known.has(f.name)) (out[f.name] ||= []).push(f);
+  }
+  return out;
+}

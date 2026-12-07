@@ -33,7 +33,7 @@ export function entryCard(e, { rank = 0 } = {}) {
     ${rank ? `<span class="rank" aria-hidden="true">${rank}</span>` : ''}
     <div class="pc-body">
       <div class="pc-img">${ph(e.id, e.title, 'medium', 'fill')}
-        <span class="pc-top">${e.score ? `<b class="badge score">${icon('starFill')}${fmtScore(e.score)}</b>` : ''}${e.rec ? `<b class="badge rec">${t('badge.rec')}</b>` : ''}${e.anti ? `<b class="badge anti">${t('badge.anti')}</b>` : ''}${fc ? `<b class="badge frn" title="${t('fr.tile', { n: fc })}" aria-label="${t('fr.tile', { n: fc })}">${icon('user')}${fc}</b>` : ''}</span>
+        <span class="pc-top">${e.score ? `<b class="badge score">${icon('starFill')}${fmtScore(e.score)}</b>` : ''}${e.rec ? `<b class="badge rec">${t('badge.rec')}</b>` : ''}${e.anti ? `<b class="badge anti">${t('badge.anti')}</b>` : ''}${e.demo ? `<b class="badge demo">${t('badge.demo')}</b>` : ''}${fc ? `<b class="badge frn" title="${t('fr.tile', { n: fc })}" aria-label="${t('fr.tile', { n: fc })}">${icon('user')}${fc}</b>` : ''}</span>
         ${m.imdb ? `<span class="badge imdb">IMDb ${fmtRating(m.imdb)}</span>` : ''}
         <div class="pc-acts">
           ${url ? `<a class="rb solid" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${t('watch')}" aria-label="${t('watch')}">${icon('play')}</a>` : ''}
@@ -166,7 +166,7 @@ function rowHtml(e) {
   return `<li class="row" data-id="${e.id}" data-act="open" tabindex="0" aria-label="${esc(e.title)}">
     ${ph(e.id, e.title, 'small')}
     <div class="row-main">
-      <div class="row-title"><i class="dot st-${e.status}"></i><b>${esc(e.title)}</b>${e.rec ? `<span class="badge rec static">${t('badge.rec')}</span>` : ''}${e.anti ? `<span class="badge anti static">${t('badge.anti')}</span>` : ''}</div>
+      <div class="row-title"><i class="dot st-${e.status}"></i><b>${esc(e.title)}</b>${e.rec ? `<span class="badge rec static">${t('badge.rec')}</span>` : ''}${e.anti ? `<span class="badge anti static">${t('badge.anti')}</span>` : ''}${e.demo ? `<span class="badge demo static">${t('badge.demo')}</span>` : ''}</div>
       <div class="row-sub">${esc([kindLabel(e.kind), e.year].filter(Boolean).join(' · '))}</div>
       <div class="row-meta">${esc(line)}</div>
       ${e.type === 'series' && pct > 0 ? `<i class="bar thin" style="--w:${pct}%"></i>` : ''}

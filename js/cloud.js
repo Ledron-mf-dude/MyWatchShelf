@@ -194,6 +194,7 @@ function init() {
   const back = takeReturn();
   let was = false;
   try { was = !!localStorage.getItem(FLAG); } catch { /* нічого */ }
+  guest = !was;
   if (back?.token) {
     cloud.justSignedIn = true;
     set('connecting');
@@ -309,11 +310,14 @@ function onUser(c, u) {
     // Поки токен від Google ще обмінюється на вхід, Firebase встигає
     // сказати «нікого немає» — це не привід показувати «Увійти».
     if (signingIn) return;
-    cloud.user = null;
+    cloud.user = null; guest = true;
     try { localStorage.removeItem(FLAG); } catch { /* нічого */ }
     return set('off');
   }
   signingIn = false;
+  // Вхід із гостя: неторканий приклад («Показати на прикладі») в акаунт не несемо.
+  // Приклад, доданий уже з входом, лишається: у наступних запусках guest — false.
+  if (guest) { guest = false; cloud.demoSkipped = store.dropDemo(); }
   cloud.user = { uid: u.uid, name: u.displayName || '', email: u.email || '' };
   // Чий список лежить на пристрої. Накопичене без входу віддаємо першому,
   // хто ввійде; а от список іншого акаунта чужому не дістається — його
@@ -341,6 +345,7 @@ function onUser(c, u) {
 }
 
 // ── режими особистого ──────────────────────────────────────────────
+let guest = true;   // ця вкладка ще не бачила входу: на початку — за позначкою FLAG, далі — після виходу
 let userGen = 0;   // росте на кожен onUser: продовження старого виклику вже нічого не чіпає
 // sub акаунта Google, яким увійшли у Firebase (для перевірки, чий токен Диска).
 const googleSub = u => u?.providerData?.find(p => p?.providerId === 'google.com')?.uid || '';

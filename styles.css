@@ -606,7 +606,7 @@ button.more .ic{width:16px; height:16px}
 .fr-tabs{flex:none}
 .fr-stack .fr-l{justify-content:flex-start} .fr-stack .fr-l+.fr-l{margin-top:0}
 .fr-stack .fr-n{flex-basis:auto; max-width:100%; margin:0; justify-content:flex-start; font-size:12.5px}
-.badge.frn{color:var(--accent)}
+.badge.frn{color:var(--accent)} .badge.demo{color:#C9D2CE; font-weight:700}
 .fr-card{padding:0}
 .fr-sum{display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r); background:var(--surface); color:inherit; text-align:left}
 .fr-sum:hover{border-color:var(--faint)} .fr-sum h3{margin:0; flex:none} .fr-sum>.ic{width:16px; height:16px; flex:none; color:var(--faint); transition:.15s}

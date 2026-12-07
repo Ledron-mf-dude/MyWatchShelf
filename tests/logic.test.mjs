@@ -482,3 +482,31 @@ test('знімок «не раджу», відкритий старим кліє
 test('antiPool: лише записи з «не раджу»', () => {
   assert.deepEqual(antiPool([{ id: 1, anti: true }, { id: 2, rec: true }, { id: 3 }]).map(e => e.id), [1]);
 });
+
+test('позначка прикладу: тримається в записі, зникає від правки людини, у публічне не йде', async () => {
+  const { userEdit, demoEntries, recItem } = await import('../js/logic.js');
+  const base = { id: 'tt0903747', title: 'Breaking Bad', status: 'done', score: 10, rec: true, recNote: 'x', updated: 5 };
+  // sanitize пропускає лише справжнє true
+  assert.equal(sanitize({ ...base, demo: true }).demo, true);
+  assert.ok(!('demo' in sanitize(base)));
+  assert.ok(!('demo' in sanitize({ ...base, demo: 'yes' })));
+  assert.ok(!('demo' in sanitize({ ...base, demo: true, deleted: true })));
+  // додавання прикладу ставить позначку; уточнення з каталогу її береже; правка людини знімає
+  const added = sanitize(userEdit(undefined, { ...base, demo: true }));
+  assert.equal(added.demo, true);
+  assert.equal(sanitize(userEdit(added, { title: 'Breaking Bad (2008)', demo: added.demo })).demo, true);
+  assert.ok(!('demo' in sanitize(userEdit(added, { score: 9 }))));
+  // правка власного запису позначки не додає
+  assert.ok(!('demo' in sanitize(userEdit(sanitize(base), { title: 'B', demo: undefined }))));
+  // після видаленого запису стара позначка не воскресає
+  assert.ok(!('demo' in sanitize(userEdit({ id: base.id, deleted: true, demo: true, updated: 9 }, base))));
+  // вибірка неторканих
+  const list = [added, sanitize(base), { id: 'tt0000001', deleted: true, updated: 1 }];
+  assert.deepEqual(demoEntries(list).map(e => e.id), ['tt0903747']);
+  // злиття копій: позначка їде разом зі свіжішою версією
+  assert.equal(mergeEntry(sanitize({ ...base, updated: 9 }), added).demo, undefined);
+  assert.equal(mergeEntry(added, sanitize({ ...base, demo: true, updated: 9 })).demo, true);
+  // публічний елемент не знає про позначку
+  assert.ok(!('demo' in recItem(added)));
+  assert.ok(!JSON.stringify(recItem(added)).includes('demo'));
+});

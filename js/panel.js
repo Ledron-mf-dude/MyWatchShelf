@@ -3,7 +3,7 @@
 import {
   STATUS_IDS, KIND_IDS, statusLabel, kindLabel, esc, safeUrl, backdrop, fmtRating, fmtScore, fmtRuntime, genreName,
   parseInput, nextEpisode, progressText, progressPct, seasonTotal, episodesWatched, episodesTotal, recItem, encodeRecs, filterSort, listNames, insights,
-  markPatch, markOf, antiPool,
+  markPatch, markOf, antiPool, demoEntries,
 } from './logic.js';
 import { t, tn, getLang } from './i18n.js';
 import * as catalog from './meta.js';
@@ -35,7 +35,8 @@ export async function refreshMeta(id, { first = false, detect = false, loud = fa
     if (cur.type !== x.type) patch.type = x.type;
     if (x.title && cur.title !== x.title) patch.title = x.title;
     if (x.year && cur.year !== x.year) patch.year = x.year;
-    if (Object.keys(patch).length) store.save(id, patch);
+    // уточнення з каталогу — не правка людини: позначка прикладу лишається
+    if (Object.keys(patch).length) store.save(id, { ...patch, demo: cur.demo });
     store.setMeta(id, x.meta);
     if (loud) toast(t('toast.refreshed'));
   } catch (err) {
@@ -897,7 +898,18 @@ export async function loadDemo() {
     if (store.get(id)) return;
     // thin — довідка неповна: addItem сам дотягне її з каталогу у фоні
     const item = { id, type, kind, title, year, thin: true, meta: { imdb: null, plot: '', genres, country: '', runtime: '', state: '', cast: [], trailer: '', seasons: {} } };
-    if (addItem(item, { status, season, episode, score, rec, recNote: note ? t(note) : '', added: now - i * 864e5 })) n++;
+    if (addItem(item, { status, season, episode, score, rec, recNote: note ? t(note) : '', added: now - i * 864e5, demo: true })) n++;
   });
-  toast(n < DEMO.length ? t('demo.added.some', { n, m: DEMO.length - n }) : t('demo.added', { n }));
+  toast(n < DEMO.length ? t('demo.added.some', { n, m: DEMO.length - n }) : t('demo.added', { n }), { label: t('undo'), action: () => removeDemo(true) });
+}
+// Прибирає записи з прикладу, яких людина не змінювала; змінені вже її власні й лишаються.
+// quiet — «Скасувати» одразу після додавання: без другого повідомлення.
+export function removeDemo(quiet = false) {
+  flushCard();   // правка, що чекала в картці, робить запис власним — спершу збережемо її
+  const rows = demoEntries(store.list());
+  if (!rows.length) return;
+  rows.forEach(e => store.remove(e.id));
+  if (ui.overlay?.type === 'card' && !store.get(ui.overlay.id)) closeOverlay();
+  if (quiet === true) return;
+  toast(t('demo.removed', { n: rows.length }), { label: t('undo'), action: () => rows.forEach(e => store.restore(e)) });
 }

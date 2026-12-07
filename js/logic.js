@@ -109,6 +109,9 @@ export function sanitize(e) {
     added: Number(e.added) || updated,
     updated,
   };
+  // Запис із «Показати на прикладі», якого людина ще не торкалась. Службова позначка:
+  // у публічні дані не потрапляє (recItem бере лише свої поля).
+  if (e.demo === true) out.demo = true;
   if (e.meta && typeof e.meta === 'object') {
     const m = e.meta, seasons = {};
     if (m.seasons && typeof m.seasons === 'object') {
@@ -147,6 +150,13 @@ export function mergeEntry(local, remote) {
   }
   return base;
 }
+
+// Правка людини знімає позначку прикладу: запис стає її власним. patch.demo може
+// поставити її назад (саме додавання прикладу, уточнення назви з каталогу).
+export const userEdit = (cur, patch) => ({ ...(cur && !cur.deleted ? cur : {}), demo: false, ...patch });
+
+// Неторкані записи з прикладу — те, що прибирає «Прибрати приклад» і що не їде в акаунт під час входу.
+export const demoEntries = list => list.filter(e => !e.deleted && e.demo === true);
 
 export const sameVersion = (a, b) => !!a && !!b &&
   (a.updated || 0) === (b.updated || 0) && (a.metaAt || 0) === (b.metaAt || 0) &&

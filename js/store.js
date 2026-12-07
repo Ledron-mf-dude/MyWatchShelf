@@ -1,7 +1,7 @@
 // Сховище цього пристрою. Правда спершу лягає сюди (localStorage), а вже
 // потім, якщо людина ввійшла, — у хмару. Тож без мережі й без входу все
 // працює так само.
-import { sanitize, mergeEntry, sameVersion } from './logic.js';
+import { sanitize, mergeEntry, sameVersion, userEdit, demoEntries } from './logic.js';
 import { defaultLang } from './i18n.js';
 
 const KEY = 'mws.entries.v1', SKEY = 'mws.settings.v1';
@@ -39,7 +39,7 @@ export const store = {
   get: id => (entries[id] && !entries[id].deleted ? entries[id] : null),
 
   save(id, patch) {
-    const next = sanitize({ ...(entries[id] && !entries[id].deleted ? entries[id] : {}), ...patch, id, updated: Date.now() });
+    const next = sanitize({ ...userEdit(entries[id], patch), id, updated: Date.now() });
     if (!next) return null;
     entries[id] = next; save(); emit(); emitLocal(next, 'user');
     return next;
@@ -87,4 +87,12 @@ export const store = {
     entries[next.id] = next; save(); emit(); emitLocal(next, 'user');
   },
   clear() { entries = {}; save(); emit(); },
+  // Неторкані записи з прикладу зникають без мітки видалення й без onLocal: їх наче
+  // й не було. Так гостьовий приклад не їде в акаунт під час входу.
+  dropDemo() {
+    const ids = demoEntries(Object.values(entries)).map(e => e.id);
+    for (const id of ids) delete entries[id];
+    if (ids.length) { save(); emit(); }
+    return ids.length;
+  },
 };

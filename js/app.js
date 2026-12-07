@@ -1,5 +1,5 @@
 // Каркас застосунку: шапка, навігація, маршрути, глобальні події.
-import { esc, decodeRecs, recsHash, listView, fmtScore, ANTI_KEY } from './logic.js';
+import { esc, decodeRecs, recsHash, listView, fmtScore, ANTI_KEY, demoEntries } from './logic.js';
 import { t, tn, setLang, getLang, LANGS } from './i18n.js';
 import { store } from './store.js';
 import { cloud } from './cloud.js';
@@ -8,7 +8,7 @@ import * as catalog from './meta.js';
 import { view, renderHome, renderLibrary, updateLibrary, renderDiscover, resetDiscover, loadDiscover, drawDiscover, renderStats, renderRecs, updateRecs, retryHome, retryDiscover } from './views.js';
 import {
   openCard, openPreview, openPalette, openShare, drawCard, plus, addItem, addFromPreview, pickResult, dropUrl, palKind,
-  cardActions, buildActions, loadDemo, flushCard, palRetry, closeAsk, syncingToast,
+  cardActions, buildActions, loadDemo, removeDemo, flushCard, palRetry, closeAsk, syncingToast,
 } from './panel.js';
 import { renderCalendar, pickActions, wrapActions } from './extras.js';
 import { replyActions, friendActions, loadReplyState, leaveReplies, refreshReplies, flushReplies, resendReplies, replayOutbox, takeScore, keepOffer, ownPreview, social, renderFriends, setFriendPage } from './friends.js';
@@ -73,7 +73,7 @@ function toggleMenu(force) {
   const open = force ?? menu.hidden;
   if (open) {
     // на сторінці чужого списку меню коротке: вхід, підпис, мова, тема
-    const u = cloud.user, recs = view.route === 'recs';
+    const u = cloud.user, recs = view.route === 'recs', demoN = demoEntries(store.list()).length;
     menu.innerHTML = `
       ${cloud.available ? (u
         ? `<div class="who"><span class="avatar lg">${initial(u)}</span><div><b>${esc(u.name || t('menu.google'))}</b><small>${esc(u.email)}</small><em class="st-${cloud.state}"><i class="state"></i>${stateText()}</em></div></div>`
@@ -90,7 +90,7 @@ function toggleMenu(force) {
       <hr>
       <button data-act="lang">${icon('globe')}${t('menu.lang')}<small>${LANGS.find(l => l[0] === getLang())[1]}</small></button>
       <button data-act="theme">${icon('sun')}${t('menu.theme')}<small>${t('theme.' + S.theme)}</small></button>${recs ? '' : `
-      <button data-act="demo">${icon('sparkle')}${t('demo')}</button>
+      ${demoN ? `<button data-act="demo-off">${icon('trash')}${t('demo.off')}<small>${demoN}</small></button>` : `<button data-act="demo">${icon('sparkle')}${t('demo')}</button>`}
       <button data-act="export">${icon('download')}${t('menu.export')}</button>
       <button data-act="import">${icon('upload')}${t('menu.import')}</button>`}
       ${u ? `<hr><button data-act="signout">${icon('logout')}${t('menu.signout')}</button>` : ''}`;
@@ -337,6 +337,7 @@ on({
   'recs-retry': route,
   share: () => openShare(),
   demo: loadDemo,
+  'demo-off': () => removeDemo(),
   export: exportFile,
   import: importFile,
   // списки
@@ -498,7 +499,14 @@ cloud.onChange(() => {
   // з'являється одразу, щойно відомо, хто це
   if (view.route === 'recs' && view.recs && loadReplyState(view.recs, recsRedraw)) updateRecs();
   if (cloud.lastError) { toast(t('toast.signin.fail', { e: cloud.lastError }), { ms: 5000 }); cloud.lastError = ''; }
-  if (cloud.justSignedIn && cloud.state === 'synced' && !greeted) { greeted = true; toast(t('toast.signedin')); }
+  const greet = cloud.justSignedIn && cloud.state === 'synced' && !greeted;
+  if (greet) greeted = true;
+  // Гостьовий приклад під час входу в акаунт не поїхав — кажемо про це один раз,
+  // разом із привітанням, щоб одне повідомлення не затерло інше.
+  if (cloud.demoSkipped && (greeted || !cloud.justSignedIn)) {
+    cloud.demoSkipped = 0;
+    toast([greet ? t('toast.signedin') : '', t('demo.skipped')].filter(Boolean).join('. '), { ms: 5000 });
+  } else if (greet) toast(t('toast.signedin'));
 });
 addEventListener('error', () => toast(t('toast.error'), { ms: 5000 }));
 

@@ -36,6 +36,26 @@ export function pickMode({ rollback, enabled, legacyOpen, stored, hasToken, fire
   return 'local';
 }
 
+// Збережений режим пристрою (mws.personal = { uid, mode }); запис іншої людини
+// чи щось незрозуміле — '' (режиму немає).
+export function storedMode(rec, uid) {
+  return rec && typeof rec === 'object' && rec.uid === uid && ['legacy', 'drive', 'local'].includes(rec.mode) ? rec.mode : '';
+}
+
+// Позначка переходу users/{uid}/prefs/storage — не налаштування: у сховище prefs
+// (а з ним і в prefs.json на Диску) вона не потрапляє.
+export const MARKER = 'storage';
+export const withoutMarker = recs => (recs || []).filter(r => r?.id !== MARKER);
+export const hasMarker = recs => (recs || []).some(r => r?.id === MARKER && r.mode === 'drive');
+
+// Стан Диска (drive.state) → стан у шапці. 'off' — Диск ще не запущено.
+export function headerState(s) {
+  if (s === 'ok' || s === 'syncing') return 'synced';
+  if (s === 'paused' || s === 'signin') return 'paused';
+  if (s === 'offline' || s === 'error') return s;
+  return 'connecting';
+}
+
 // Хвіст адреси після повернення від Google. null — це не наша відповідь
 // (немає state або немає ні токенів, ні помилки).
 export function parseReturn(hash) {

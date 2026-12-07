@@ -9,7 +9,8 @@ import { store } from './store.js';
 import { friends, listdefs, prefs, socialCache, replyMem, outbox } from './synced.js';
 import { cleanRecs, listNames } from './logic.js';
 import { cleanFollower, cleanReply, returnHash, isUid, replyWrite, publishOpen, colsOf, listVis, pubItem, publishReady } from './social.js';
-import { parseReturn, hasDriveScope, jwtSub, jwtClaim, sameAccount, enabledFor, SCOPE } from './drivesync.js';
+import { parseReturn, hasDriveScope, jwtSub, jwtClaim, sameAccount, enabledFor, SCOPE,
+  pickMode, legacyOpen, tokenFresh, storedMode, withoutMarker, hasMarker, headerState, MARKER } from './drivesync.js';
 import { drive } from './drive.js';
 import { t, getLang } from './i18n.js';
 
@@ -18,6 +19,8 @@ const RETURN = 'mws.returnTo', FLAG = 'mws.signedIn', OWNER = 'mws.owner', PUBLI
 // Що саме просили в Google (вхід чи тихе поновлення токена Диска) і з яким nonce;
 // sub — акаунт Google останнього входу; ASK — «наступний вхід просить і Диск» (?drive=1).
 const PENDING = 'mws.oauthPending', GSUB = 'mws.google.sub', ASK = 'mws.askDrive';
+// Де живе особисте цієї людини на цьому пристрої: { uid, mode }.
+const MODE = 'mws.personal';
 
 // Тестовий режим: лише на localhost і лише коли його ввімкнули адресою ?emu=<імʼя>.
 // Тоді вхід і база — локальний емулятор Firebase (firebase.json у корені), а «Увійти» входить
@@ -32,6 +35,16 @@ const EMU = (() => {
   } catch { return ''; }
 })();
 
+// Перемикачі нової схеми. У тестовому режимі їх можна підмінити без правки
+// config.js: localStorage['mws.emu.personal'] = '{"driveFor":"all"}'. Поза EMU не читається.
+function personal() {
+  if (!EMU) return PERSONAL;
+  try {
+    const o = JSON.parse(localStorage.getItem('mws.emu.personal'));
+    return o && typeof o === 'object' && !Array.isArray(o) ? { ...PERSONAL, ...o } : PERSONAL;
+  } catch { return PERSONAL; }
+}
+
 let signingIn = false, sdkPromise = null, unsub = null, unsubs = [], pubTimer = null, lastPub = '';
 // Які з додаткових сховищ уже отримали перший знімок із сервера (для поточної людини).
 let syncedNow = new Set();
@@ -40,11 +53,17 @@ const subs = new Set();
 export const cloud = {
   available: !!FIREBASE,
   user: null,          // { uid, name, email }
-  state: 'off',        // off | connecting | synced | offline | error
+  state: 'off',        // off | connecting | synced | offline | error | paused (Диск чекає токена) | local (лише цей пристрій)
   driveGranted: false, // у цьому сеансі щойно повернулися від Google з токеном Диска
+  mode: '',            // '' | legacy (Firestore) | drive (Диск) | local (лише пристрій) — де живе особисте
+  drive: drive.state,  // стан звірки з Диском (для меню)
+  moved: false,        // інший пристрій переніс особисте на Диск, а цей чекає на дозвіл
+  moveFailed: false,   // перенесення не вдалось — у меню кнопка повторити
   onChange(fn) { subs.add(fn); },
-  // Чи хмара вже віддала свій стан сховища ('friends' | 'listdefs' | 'prefs'); без входу — false.
-  synced: name => !!cloud.user && syncedNow.has(name),
+  // Чи джерело особистого вже віддало свій стан сховища ('friends' | 'listdefs' | 'prefs');
+  // без входу — false; у legacy — перший знімок Firestore, у drive — Диска, у local — одразу так.
+  synced: name => !!cloud.user && (cloud.mode === 'drive' ? drive.synced(name) : cloud.mode === 'local' || syncedNow.has(name)),
+  connectDrive: () => signIn({ drive: true }),
   init, signIn, signOut, loadPublic, publishNow, setName,
   sendReply, loadReply, loadReplies, watchReplies, deleteReply,
   follow, unfollow, watchFollowers,
@@ -169,12 +188,21 @@ function init() {
     cloud.lastError = back.error;
   }
   if (was && !back?.token) { set('connecting'); sdk().catch(() => set('offline')); }
+  // Особисте пише у Firestore лише legacy; на Диск його несе drive.js. Публікація — у всіх режимах.
   store.onLocal((entry, what) => {
     if (!cloud.user) return;
-    if (what === 'meta') pushMeta(entry); else push(entry);
+    if (cloud.mode === 'legacy') { if (what === 'meta') pushMeta(entry); else push(entry); }
     schedulePublish();
   });
-  for (const [name, s] of SYNCED) s.onLocal(rec => { if (cloud.user) pushRec(name, rec); });
+  for (const [name, s] of SYNCED) s.onLocal(rec => { if (cloud.user && cloud.mode === 'legacy') pushRec(name, rec); });
+  // Шапка в режимі drive показує стан Диска; перший успішний обхід — як перший
+  // серверний знімок у legacy: тепер відомо, що особисте, тож можна публікувати.
+  drive.onState(s => {
+    cloud.drive = s;
+    if (cloud.mode !== 'drive') return subs.forEach(fn => fn());
+    if (s === 'ok') schedulePublish();
+    set(headerState(s));
+  });
   // «open» живе в публічному документі: перевидаємо і коли перемикач приїхав з
   // іншого пристрою (однаковий вміст schedulePublish удруге не пише).
   prefs.onChange(() => { if (cloud.user) schedulePublish(); });
@@ -190,8 +218,10 @@ function init() {
   addEventListener('storage', e => { if (e.key === FLAG) wake(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
   addEventListener('pageshow', wake);
-  addEventListener('online', () => cloud.user && set('synced'));
-  addEventListener('offline', () => cloud.user && set('offline'));
+  // У drive стан веде Диск, у local він незмінний.
+  const own = () => cloud.user && cloud.mode !== 'drive' && cloud.mode !== 'local';
+  addEventListener('online', () => own() && set('synced'));
+  addEventListener('offline', () => own() && set('offline'));
 }
 
 const ref = (c, id) => c.fs.doc(c.db, 'users', cloud.user.uid, 'entries', id);
@@ -217,9 +247,10 @@ async function pushMeta(entry) {
 }
 
 function onUser(c, u) {
-  unsub?.(); unsub = null;
-  unsubs.forEach(f => f()); unsubs = [];
-  const done = syncedNow = new Set();   // нова людина — чекаємо її перших знімків наново
+  const my = ++userGen;
+  cloud.mode = ''; cloud.moved = false;
+  stopPersonal();
+  syncedNow = new Set();   // нова людина — чекаємо її перших знімків наново
   if (!u) {
     // Поки токен від Google ще обмінюється на вхід, Firebase встигає
     // сказати «нікого немає» — це не привід показувати «Увійти».
@@ -242,11 +273,168 @@ function onUser(c, u) {
     socialCache.clear();   // відповіді й рекомендації друзів теж чужі
     replyMem.clear();
     outbox.clear();        // і ще не надіслані оцінки попередньої людини
-    try { localStorage.removeItem(PUBLISHED); } catch { /* нічого */ }
+    try { localStorage.removeItem(PUBLISHED); localStorage.removeItem(MODE); } catch { /* нічого */ }
+    // Стан звірки з Диском теж чужий. Токен лишаємо, лише якщо його щойно видали
+    // саме цьому акаунту Google (вхід із дозволом на пристрої, де раніше був інший).
+    const tok = drive.token();
+    drive.forget();
+    if (tok?.sub && tok.sub === googleSub(u)) drive.setToken(tok);
   }
   lastPub = '';
   try { localStorage.setItem(OWNER, u.uid); localStorage.setItem(FLAG, '1'); } catch { /* нічого */ }
   set('connecting');
+  choose(c, u, my);
+}
+
+// ── режими особистого ──────────────────────────────────────────────
+let userGen = 0;   // росте на кожен onUser: продовження старого виклику вже нічого не чіпає
+// sub акаунта Google, яким увійшли у Firebase (для перевірки, чий токен Диска).
+const googleSub = u => u?.providerData?.find(p => p?.providerId === 'google.com')?.uid || '';
+const readMode = uid => { try { return storedMode(JSON.parse(localStorage.getItem(MODE)), uid); } catch { return ''; } };
+const saveMode = (uid, mode) => { try { localStorage.setItem(MODE, JSON.stringify({ uid, mode })); } catch { /* нічого */ } };
+const PERSONAL_COLS = ['entries', ...SYNCED.map(([n]) => n)];
+const storeOf = name => (name === 'entries' ? store : SYNCED.find(([n]) => n === name)[1]);
+// Знімок колекції → записи; із prefs позначку переходу відкидаємо.
+const recsOf = (name, snap) => {
+  const recs = snap.docs.map(d => d.data());
+  return name === 'prefs' ? withoutMarker(recs) : recs;
+};
+
+// Зняти все, що синхронізує особисте: підписки Firestore і звірку з Диском.
+function stopPersonal() {
+  unsub?.(); unsub = null;
+  unsubs.forEach(f => f()); unsubs = [];
+  drive.stop();
+}
+
+// Вибір режиму після входу. Для того, кому нову схему не ввімкнено (і при
+// аварійному поверненні), — одразу нинішній код без жодного нового запиту.
+async function choose(c, u, my, again = false) {
+  const live = () => my === userGen && cloud.user?.uid === u.uid;
+  const P = personal(), now = Date.now();
+  const enabled = enabledFor(P, u.uid);
+  if (P.rollback || !enabled) return startLegacy(c, u, false);
+  const stored = readMode(u.uid);
+  const hasToken = tokenFresh(drive.token(), now, 0);
+  let marker = false, firestoreHasData = false;
+  if (stored !== 'drive' && !hasToken) {
+    // Лише з сервера: кеш Firestore не доводить ні позначки, ні її відсутності.
+    try {
+      const [pr, en] = await Promise.all([
+        c.fs.getDocsFromServer(c.fs.collection(c.db, 'users', u.uid, 'prefs')),
+        c.fs.getDocsFromServer(c.fs.query(c.fs.collection(c.db, 'users', u.uid, 'entries'), c.fs.limit(1))),
+      ]);
+      if (!live()) return;
+      marker = hasMarker(pr.docs.map(d => d.data()));
+      firestoreHasData = !pr.empty || !en.empty;
+    } catch (e) {
+      if (!live()) return;
+      console.warn('режим', e);
+      // Без мережі режим не міняємо: збережений або legacy; ще раз — коли мережа зʼявиться.
+      if (!again) addEventListener('online', () => { if (live()) choose(c, u, my, true); }, { once: true });
+      if (again) return;
+      return stored === 'local' ? startLocal(u, false) : startLegacy(c, u, true);
+    }
+  }
+  const mode = pickMode({ rollback: false, enabled, legacyOpen: legacyOpen(P, now), stored, hasToken, firestoreHasData, marker });
+  // Повтор після мережі: якщо режим той самий — нічого не перезапускаємо.
+  if (again && mode === cloud.mode) return;
+  if (again) { cloud.mode = ''; stopPersonal(); syncedNow = new Set(); }
+  if (mode === 'drive') return startDrive(c, u, my);
+  if (mode === 'migrate') return migrate(c, u, my, { legacyOpen: legacyOpen(P, now), stored });
+  if (mode === 'local') return startLocal(u, marker);
+  saveMode(u.uid, 'legacy');
+  startLegacy(c, u, true);
+}
+
+function startLocal(u, moved) {
+  cloud.mode = 'local'; cloud.moved = moved;
+  saveMode(u.uid, 'local');
+  set('local');
+  schedulePublish();   // стан особистого відомий одразу — він увесь на пристрої
+}
+
+function startDrive(c, u, my) {
+  cloud.mode = 'drive';
+  saveMode(u.uid, 'drive');
+  set(headerState(drive.state));
+  // Без живого токена drive сам стане на паузу; cloud.synced чекатиме Диска.
+  drive.start(u.uid).catch(e => console.warn('диск', e));
+  if (personal().tail) tail(c, u, my);
+}
+
+// Хвіст перехідного періоду: раз на запуск дочитати з Firestore, що могла
+// записати туди стара версія сайта на іншому пристрої. Звірку не затримує.
+async function tail(c, u, my) {
+  for (const name of PERSONAL_COLS) {
+    try {
+      const snap = await c.fs.getDocsFromServer(c.fs.collection(c.db, 'users', u.uid, name));
+      if (my !== userGen || cloud.user?.uid !== u.uid) return;
+      // Свіжіше з Firestore має доїхати й на Диск, навіть якщо перший обхід уже минув.
+      if (storeOf(name).applyRemote(recsOf(name, snap))) drive.touch(name);
+    } catch (e) { console.warn('хвіст', name, e); }
+  }
+}
+
+// Перенесення з Firestore на Диск. Дані у Firestore не змінюються (крім позначки),
+// сховища пристрою не очищаються: applyRemote лишає свіжіший бік.
+async function migrate(c, u, my, ctx) {
+  const live = () => my === userGen && cloud.user?.uid === u.uid;
+  cloud.moveFailed = false;
+  let known = null;   // що є у Firestore — відомо лише після кроку 1
+  try {
+    // 1. Усе особисте з Firestore — у сховища пристрою.
+    const snaps = await Promise.all(PERSONAL_COLS.map(name => c.fs.getDocsFromServer(c.fs.collection(c.db, 'users', u.uid, name))));
+    if (!live()) return;
+    const recs = PERSONAL_COLS.map((name, i) => recsOf(name, snaps[i]));
+    known = {
+      firestoreHasData: recs.some(r => r.length > 0),   // позначка даними не рахується
+      marker: hasMarker(snaps[PERSONAL_COLS.indexOf('prefs')].docs.map(d => d.data())),
+    };
+    PERSONAL_COLS.forEach((name, i) => storeOf(name).applyRemote(recs[i]));
+    // 2. Звірка з Диском: файли могли вже створити з іншого пристрою.
+    await drive.start(u.uid);
+    if (!live()) return;
+    if (!(await drive.syncNow())) throw new Error('звірка');
+    if (!live()) return;
+    // 3. Перевірка: кожен запис пристрою вже на Диску; до трьох спроб.
+    let ok = false;
+    for (let i = 0; i < 3 && !ok; i++) {
+      ok = await drive.verify();
+      if (!live()) return;
+      if (!ok && i < 2) { await drive.syncNow(); if (!live()) return; }
+    }
+    if (!ok) throw new Error('перевірка');
+  } catch (e) {
+    if (!live()) return;
+    // Лишаємось там, де були; помилкою входу це не є.
+    console.warn('перенесення', e);
+    drive.stop();
+    cloud.moveFailed = true;
+    // Збережений режим не міняємо; без нього — що скаже pickMode за справжнім станом
+    // Firestore, а коли й він невідомий (крок 1 не вдався) — legacy, не записуючи.
+    const back = ctx.stored || (known ? pickMode({ rollback: false, enabled: true, legacyOpen: ctx.legacyOpen,
+      stored: '', hasToken: false, ...known }) : 'legacy');
+    if (back === 'local') return startLocal(u, !!known?.marker);
+    if (!ctx.stored && known) saveMode(u.uid, 'legacy');
+    return startLegacy(c, u, true);
+  }
+  // 4. Позначка для інших пристроїв — «як вийде», і лише доки legacy ще живий.
+  if (ctx.legacyOpen) {
+    c.fs.setDoc(c.fs.doc(c.db, 'users', u.uid, 'prefs', MARKER), { id: MARKER, mode: 'drive', updated: Date.now() })
+      .catch(e => console.warn('позначка', e));
+  }
+  cloud.mode = 'drive'; cloud.moved = false;
+  saveMode(u.uid, 'drive');
+  set(headerState(drive.state));
+  schedulePublish();
+}
+
+// legacy — нинішня синхронізація особистого з Firestore. watch — стежити за
+// позначкою переходу (лише коли нову схему людині ввімкнено).
+function startLegacy(c, u, watch) {
+  cloud.mode = 'legacy';
+  const done = syncedNow = new Set();
   let first = true;
   unsub = c.fs.onSnapshot(c.fs.collection(c.db, 'users', u.uid, 'entries'), snap => {
     const incoming = [];
@@ -274,7 +462,12 @@ function onUser(c, u) {
     unsubs.push(c.fs.onSnapshot(c.fs.collection(c.db, 'users', u.uid, name), { includeMetadataChanges: true }, snap => {
       const incoming = [];
       snap.docChanges().forEach(ch => { if (ch.type !== 'removed') incoming.push(ch.doc.data()); });
-      s.applyRemote(incoming);
+      s.applyRemote(name === 'prefs' ? withoutMarker(incoming) : incoming);
+      // Інший пристрій переніс особисте на Диск: сюди більше не пишемо, чекаємо дозволу.
+      if (watch && name === 'prefs' && !personal().rollback && hasMarker(snap.docs.map(d => d.data()))) {
+        stopPersonal();
+        return startLocal(u, true);
+      }
       // Знімок із кешу (без мережі він порожній) станом хмари не вважаємо: і
       // віддавати своє нагору, і дозволяти записи можна лише після серверного.
       if (snap.metadata.fromCache || done.has(name)) return;
@@ -297,7 +490,7 @@ function onUser(c, u) {
 function signIn({ drive: wantDrive, silent = false } = {}) {
   let ask = false;
   try { ask = sessionStorage.getItem(ASK) === '1'; } catch { /* нічого */ }
-  const withDrive = silent || (wantDrive ?? (ask || enabledFor(PERSONAL, cloud.user?.uid)));
+  const withDrive = silent || (wantDrive ?? (ask || enabledFor(personal(), cloud.user?.uid)));
   const hint = savedSub();
   // Тихо можна лише за відомим акаунтом: після «Вийти» підказки немає, і до Google не йдемо.
   if (silent && !hint) { drive.setSignin(); return; }
@@ -313,8 +506,11 @@ function signIn({ drive: wantDrive, silent = false } = {}) {
     }
     // емулятор приймає непідписаний «токен Google» — звичайний JSON з ідентифікатором
     const token = JSON.stringify({ sub, email: EMU + '@example.test', email_verified: true, name: EMU });
-    cloud.justSignedIn = true; signingIn = true; set('connecting');
     const access = withDrive && !emuFlag('nodrive') ? emuToken() : null;
+    // Уже ввійшли (кнопка «Підключити Диск»): справжній сайт іде до Google й назад,
+    // тобто сторінка завантажується наново й режим вибирається знову — тут так само.
+    if (cloud.user) { keepGoogle(sub, access); location.reload(); return; }
+    cloud.justSignedIn = true; signingIn = true; set('connecting');
     keepGoogle(sub, access);
     sdk().then(c => c.au.signInWithCredential(c.auth, c.au.GoogleAuthProvider.credential(token)))
       .catch(e => {

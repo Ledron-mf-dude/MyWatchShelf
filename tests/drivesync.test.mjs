@@ -1,7 +1,7 @@
 // node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickMode, parseReturn, hasDriveScope, tokenFresh, maySilent, jwtSub, jwtClaim, sameAccount, parseFile, fileBody, needsUpload, covered, pickDuplicates, byName, enabledFor, legacyOpen } from '../js/drivesync.js';
+import { pickMode, parseReturn, hasDriveScope, tokenFresh, maySilent, jwtSub, jwtClaim, sameAccount, parseFile, fileBody, needsUpload, covered, pickDuplicates, byName, enabledFor, legacyOpen, storedMode, withoutMarker, hasMarker, headerState } from '../js/drivesync.js';
 
 test('pickMode: порядок правил', () => {
   const base = { rollback: false, enabled: true, legacyOpen: true, stored: '', hasToken: false, firestoreHasData: true, marker: false };
@@ -13,6 +13,35 @@ test('pickMode: порядок правил', () => {
   assert.equal(pickMode({ ...base, marker: true }), 'local');               // перейшли на іншому пристрої
   assert.equal(pickMode({ ...base, firestoreHasData: false }), 'local');    // нова людина без дозволу
   assert.equal(pickMode({ ...base, legacyOpen: false }), 'local');          // дата вимкнення минула
+});
+
+test('storedMode: лише свій запис і відомий режим', () => {
+  assert.equal(storedMode({ uid: 'u1', mode: 'drive' }, 'u1'), 'drive');
+  assert.equal(storedMode({ uid: 'u1', mode: 'local' }, 'u1'), 'local');
+  assert.equal(storedMode({ uid: 'u2', mode: 'drive' }, 'u1'), '');        // інша людина
+  assert.equal(storedMode({ uid: 'u1', mode: 'migrate' }, 'u1'), '');
+  for (const bad of [null, undefined, 'drive', 7, []]) assert.equal(storedMode(bad, 'u1'), '');
+});
+
+test('позначка переходу не потрапляє в prefs', () => {
+  const recs = [{ id: 'social', open: true, updated: 1 }, { id: 'storage', mode: 'drive', updated: 2 }, null, { id: 'lists', updated: 3 }];
+  assert.deepEqual(withoutMarker(recs).map(r => r?.id), ['social', undefined, 'lists']);
+  assert.deepEqual(withoutMarker([{ id: 'storage', deleted: true, updated: 5 }]), []);   // і мітка видалення теж
+  assert.equal(hasMarker(recs), true);
+  assert.equal(hasMarker([{ id: 'storage', mode: 'firestore' }]), false);
+  assert.equal(hasMarker([{ id: 'social' }]), false);
+  assert.equal(hasMarker(undefined), false);
+  assert.deepEqual(withoutMarker(undefined), []);
+});
+
+test('headerState: стан Диска → шапка', () => {
+  assert.equal(headerState('ok'), 'synced');
+  assert.equal(headerState('syncing'), 'synced');
+  assert.equal(headerState('paused'), 'paused');
+  assert.equal(headerState('signin'), 'paused');
+  assert.equal(headerState('offline'), 'offline');
+  assert.equal(headerState('error'), 'error');
+  assert.equal(headerState('off'), 'connecting');
 });
 
 test('parseReturn: обидва токени, лише токен, відмова, чужий хвіст', () => {
@@ -345,6 +374,26 @@ async function oneDevice(t, tag, { drv, mod = tag, ls = memStorage(), start = tr
 }
 const ids = recs => recs.map(r => r.id).sort();
 const sameRecs = (a, b) => assert.deepEqual([...a].sort((x, y) => (x.id < y.id ? -1 : 1)), [...b].sort((x, y) => (x.id < y.id ? -1 : 1)));
+
+test('drive.touch: те, що злито не місцевою правкою, після touch їде на Диск', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const drv = fakeDrive({});
+  const { drive, s } = await oneDevice(t, 'touch', { drv });
+  const writes = drv.writes;
+  // Без touch: запис із Firestore (хвіст) злито, але звірка його не пише.
+  s.friends.applyRemote([{ id: 'f1', name: 'Хвіст', updated: 5 }]);
+  assert.equal(await drive.syncNow(), true);
+  assert.equal(drv.writes, writes);
+  assert.deepEqual(drv.recs('friends.json'), []);
+  // З touch: через 3 с запис файла, у ньому новий запис.
+  s.entries.applyRemote([{ id: 'e1', title: 'З Firestore', updated: 7 }]);
+  drive.touch('entries');
+  assert.equal(JSON.parse(globalThis.localStorage.getItem('mws.drive.state')).files.entries.dirty, true);
+  t.mock.timers.tick(3000);
+  await drive.syncNow();
+  assert.equal(drv.writes, writes + 1);
+  assert.deepEqual(ids(drv.recs('entries.json')), ['e1']);
+});
 
 test('drive: перезапуск зі збереженою версією, але застарілим сховищем — не затирає Диск', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });

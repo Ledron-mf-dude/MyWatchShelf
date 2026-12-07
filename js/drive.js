@@ -308,6 +308,9 @@ export const drive = {
     fails = 0;
   },
   syncNow,
+  // Сховище змінилось не місцевою правкою (applyRemote з іншого джерела, напр.
+  // хвіст із Firestore): записати його на Диск так само, як місцеву зміну.
+  touch(name) { onLocalChange(name); },
   // Перечитати всі файли й перевірити, що кожен запис пристрою вже на Диску.
   async verify() {
     if (!tokenFresh(token(), Date.now(), 0)) return false;
